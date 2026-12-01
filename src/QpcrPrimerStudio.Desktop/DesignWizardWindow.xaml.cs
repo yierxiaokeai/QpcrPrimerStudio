@@ -7,6 +7,7 @@ namespace QpcrPrimerStudio.Desktop;
 public partial class DesignWizardWindow : Window
 {
     private readonly DesignWizardSession session;
+    private SmartExportPlan? resultPlan;
     private bool working;
     private int page;
     public TargetRun? ResultToView { get; private set; }
@@ -69,37 +70,72 @@ public partial class DesignWizardWindow : Window
         try
         {
             await session.StartAsync();
-            var results = session.Results;
-            if (results.Count == 0) { Feedback.Text = session.Workspace.Status; return; }
-            ResultsGrid.ItemsSource = results;
-            ResultsGrid.SelectedItem = results.FirstOrDefault(r => r.Candidates.Count > 0) ?? results[0];
-            var failed = results.Count(r => r.State == "失败");
-            var cancelled = results.Count(r => r.State == "取消");
-            Summary.Text = $"本次 {results.Count} 条序列，{results.Count(r => r.State == "完成" && r.AcceptedCount > 0)} 条完成设计并有合格候选。" +
-                (failed > 0 ? $" {failed} 条失败，选中记录可查看原因。" : "") +
-                (cancelled > 0 ? $" {cancelled} 条已取消，已生成的候选保留。" : "");
-            ExportButton.IsEnabled = results.Any(r => r.Candidates.Count > 0);
-            ShowPage(3);
+            if (session.Results.Count == 0) { Feedback.Text = session.Workspace.Status; return; }
+            await ScreenResultsAsync();
         }
+        catch (Exception ex) { Feedback.Text = ex.Message; }
+        finally { LockActions(false); }
+    }
+    private async Task ScreenResultsAsync()
+    {
+        var previousGene = (ResultsGrid.SelectedItem as WizardGeneRow)?.Gene;
+        resultPlan = null;
+        Feedback.Text = "设计结果已保留。正在逐个基因筛选推荐引物…";
+        string failure;
+        IReadOnlyList<WizardGeneRow>? rows = null;
+        try
+        {
+            resultPlan = await session.Workspace.PrepareWizardExportAsync(session.Results);
+            failure = session.Workspace.Status;
+            if (resultPlan is not null) rows = WizardGeneRow.From(resultPlan);
+        }
+        catch (Exception ex) { resultPlan = null; failure = ex.Message; }
+        rows ??= WizardGeneRow.Pending(session.Results, session.Workspace.WizardReference);
+        ResultsListRow.MaxHeight = Math.Min(132, 34 + rows.Count * ResultsGrid.RowHeight);
+        ResultsGrid.ItemsSource = rows;
+        ResultsGrid.SelectedItem = rows.FirstOrDefault(r => r.Gene == previousGene) ?? rows.FirstOrDefault();
+        var selected = rows.Count(r => r.Recommended);
+        Summary.Text = resultPlan is null ? $"本批 {rows.Count} 个基因，筛选未完成。已有候选仍可查看。" :
+            $"本批 {rows.Count} 个基因：{selected} 个有推荐引物，{rows.Count - selected} 个未通过。";
+        ExportButton.IsEnabled = resultPlan is not null && selected > 0;
+        RetryScreenButton.Visibility = Visible(resultPlan is null);
+        ShowPage(3);
+        if (resultPlan is null) Feedback.Text = failure;
+    }
+    private async void RetryScreen(object sender, RoutedEventArgs e)
+    {
+        if (working) return;
+        LockActions(true);
+        try { await ScreenResultsAsync(); }
         catch (Exception ex) { Feedback.Text = ex.Message; }
         finally { LockActions(false); }
     }
     private void ResultChanged(object sender, System.Windows.Controls.SelectionChangedEventArgs e)
     {
-        var run = ResultsGrid.SelectedItem as TargetRun;
-        ViewButton.IsEnabled = run is { Candidates.Count: > 0 };
-        RunDetails.IsExpanded = run is not null && run.State != "完成";
-        ResultHint.Text = run switch
-        {
-            null => "",
-            { State: "完成", AcceptedCount: > 0 } => $"{run.Target.Id} 有 {run.AcceptedCount} 对合格候选。可查看并勾选，也可智能筛选本批次每个基因的一对。",
-            { State: "取消" } => "本条任务已取消。可重新设计；智能导出会跳过本条。",
-            _ => "本条未获得可用结果。请查看任务详情，再到工作台调整条件或重新设计。"
-        };
+        var row = ResultsGrid.SelectedItem as WizardGeneRow;
+        ResultDetails.Visibility = Visible(row is not null);
+        RecommendedPanel.Visibility = Visible(row?.Recommended == true);
+        ReasonPanel.Visibility = Visible(row?.Recommended == false);
+        ReasonHeading.Text = resultPlan is not null ? "未通过原因" :
+            string.IsNullOrEmpty(row?.Reason) ? "本基因尚未完成筛选，可以查看已有候选。" : "任务记录";
+        RecommendedTarget.Visibility = Visible(row?.Recommended == true && (row.Gene != row.Target || row.Targets.Count > 1));
+        ForwardStructureText.Visibility = Visible(!string.IsNullOrEmpty(row?.ForwardStructure));
+        ReverseStructureText.Visibility = Visible(!string.IsNullOrEmpty(row?.ReverseStructure));
+        StructureLegend.Visibility = Visible(ForwardStructureText.Visibility == Visibility.Visible || ReverseStructureText.Visibility == Visibility.Visible);
+        var runs = row is null ? [] : session.Results.Where(r => row.Targets.Contains(r.Target.Id)).ToList();
+        SourceTargetBox.ItemsSource = runs;
+        SourceTargetBox.SelectedItem = runs.FirstOrDefault(r => r.Target.Id == row?.Target)
+            ?? runs.FirstOrDefault(r => r.Candidates.Count > 0) ?? runs.FirstOrDefault();
+        SourceTargetBox.Visibility = Visible(runs.Count > 1);
+        UpdateViewAction();
+        if (row is not null) ResultsGrid.ScrollIntoView(row);
+        DetailsScroll.ScrollToTop();
     }
+    private void TargetChanged(object sender, System.Windows.Controls.SelectionChangedEventArgs e) => UpdateViewAction();
+    private void UpdateViewAction() => ViewButton.IsEnabled = SourceTargetBox.SelectedItem is TargetRun { Candidates.Count: > 0 };
     private void View(object sender, RoutedEventArgs e)
     {
-        if (ResultsGrid.SelectedItem is not TargetRun { Candidates.Count: > 0 } run) return;
+        if (SourceTargetBox.SelectedItem is not TargetRun { Candidates.Count: > 0 } run) return;
         ResultToView = run; Close();
     }
     private async void Save(object sender, RoutedEventArgs e)
@@ -109,15 +145,17 @@ public partial class DesignWizardWindow : Window
         catch (Exception ex) { Feedback.Text = ex.Message; }
         finally { LockActions(false); }
     }
-    private async void Export(object sender, RoutedEventArgs e)
+    private void Export(object sender, RoutedEventArgs e)
     {
+        if (working || resultPlan is null) return;
         LockActions(true);
-        try { await session.Workspace.ShowWizardExportAsync(this, session.Results); Feedback.Text = session.Workspace.Status; }
+        try { session.Workspace.SaveWizardResults(this, session.Results, resultPlan); Feedback.Text = session.Workspace.Status; }
         catch (Exception ex) { Feedback.Text = ex.Message; }
         finally { LockActions(false); }
     }
     private void Again(object sender, RoutedEventArgs e)
     {
+        resultPlan = null; ResultsGrid.ItemsSource = null;
         session.ResetSelection(); InputGrid.Items.Refresh(); ShowPage(1); FilesButton.Focus();
     }
     private void Finish(object sender, RoutedEventArgs e) => Close();

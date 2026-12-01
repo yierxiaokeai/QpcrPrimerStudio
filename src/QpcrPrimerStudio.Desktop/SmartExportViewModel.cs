@@ -14,6 +14,7 @@ public partial class MainViewModel
     private Task SmartExportAsync() => PreviewExportAsync(Application.Current.MainWindow, null);
 
     public Task ShowWizardExportAsync(Window owner, IReadOnlyList<TargetRun> runs) => PreviewExportAsync(owner, runs);
+    internal ReferenceWorkspace? WizardReference => reference;
 
     private async Task PreviewExportAsync(Window owner, IReadOnlyList<TargetRun>? runs)
     {
@@ -21,10 +22,19 @@ public partial class MainViewModel
         if (plan is null) return;
         var preview = new SmartExportDialog(plan) { Owner = owner };
         if (preview.ShowDialog() != true) return;
+        SaveScreenedResults(owner, runs, plan);
+    }
+
+    public void SaveWizardResults(Window owner, IReadOnlyList<TargetRun> runs, SmartExportPlan plan) =>
+        SaveScreenedResults(owner, runs, plan);
+
+    private void SaveScreenedResults(Window owner, IReadOnlyList<TargetRun>? runs, SmartExportPlan plan)
+    {
         TryAction(() =>
         {
+            if (plan.Choices.Count == 0) throw new InvalidOperationException("本次没有可导出的推荐引物。");
             if (SmartExportEngine.DesignFingerprint(ExportSource(runs)) != plan.ContentFingerprint)
-                throw new InvalidOperationException("设计数据已变化，请重新准备智能导出。");
+                throw new InvalidOperationException("设计数据已变化，请重新筛选后再导出。");
             var dialog = new SaveFileDialog { Filter = "Excel 工作簿|*.xlsx|CSV 表格|*.csv", FileName = "qPCR-智能引物.xlsx" };
             if (dialog.ShowDialog(owner) != true) return;
             var files = ResultExporter.ExportSmart(dialog.FileName, plan);
@@ -66,12 +76,12 @@ public partial class MainViewModel
             var plan = await new SmartExportEngine(Path.Combine(Path.GetDirectoryName(paths.Primer3)!, "ntthal.exe"))
                 .PrepareAsync(source, HairpinSettings, token, (done, total, id) =>
                 {
-                    Progress = done * 100d / total; Status = $"智能导出：核对候选 {done}/{total} · {id}";
+                    Progress = done * 100d / total; Status = $"正在筛选引物：{done}/{total} · {id}";
                 });
             token.ThrowIfCancellationRequested();
             RequireSavedTargetInputs(true, ids);
             if (SmartExportEngine.DesignFingerprint(ExportSource(runs)) != plan.Report.SourceFingerprint)
-                throw new InvalidOperationException("筛选期间设计数据发生变化，本次预览未应用，请重新准备。");
+                throw new InvalidOperationException("设计数据已变化，请重新筛选。");
             foreach (var index in plan.Report.Targets.Where(t => t.RunIndex is not null).Select(t => t.RunIndex!.Value).Distinct())
             {
                 var run = source.Runs[index];
@@ -81,7 +91,7 @@ public partial class MainViewModel
             }
             smartExportReports.Add(runs is null ? plan.Report : plan.Report.WithRunIndices(i => Runs.IndexOf(source.Runs[i])));
             dirty = true; RefreshHairpinView();
-            Status = $"智能导出预览：{plan.Choices.Count} 个基因已选出，{plan.MissingGenes} 个基因无可导出结果。";
+            Status = $"筛选完成：{plan.Choices.Count} 个基因有推荐引物，{plan.MissingGenes} 个基因未推荐。";
             result = plan;
         });
         return result;

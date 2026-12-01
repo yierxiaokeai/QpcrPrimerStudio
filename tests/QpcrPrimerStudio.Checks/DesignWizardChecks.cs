@@ -6,6 +6,7 @@ using System.Windows.Automation.Peers;
 using System.Windows.Automation.Provider;
 using System.Windows.Controls;
 using System.Windows.Media;
+using System.Windows.Media.Imaging;
 using System.Windows.Threading;
 using ClosedXML.Excel;
 using QpcrPrimerStudio.Core;
@@ -26,9 +27,9 @@ internal static class DesignWizardChecks
         SynchronizationContext.SetSynchronizationContext(new DispatcherSynchronizationContext(dispatcher));
         var vm = new MainViewModel(Path.Combine(root, "src", "QpcrPrimerStudio.Desktop", "bin", "Debug", "net10.0-windows", "tools"), Path.Combine(work, "wizard-profile"));
         var sequence = fixture.Runs.First(r => r.Candidates.Count > 0).Target.Sequence;
-        var alpha = new SequenceTarget { Id = "Wizard-A", Sequence = sequence, ParameterOverride = new() { MaxProduct = 180 } };
-        var other = alpha with { Id = "Unrelated", ParameterOverride = null };
-        var bad = alpha with { Id = "Wizard-short", Sequence = sequence[..45], ParameterOverride = new() { IncludedStart = 80, IncludedLength = 10 } };
+        var alpha = new SequenceTarget { Id = "Wizard-A", GeneId = "Wizard-family", Sequence = sequence, ParameterOverride = new() { MaxProduct = 180 } };
+        var other = alpha with { Id = "Unrelated", GeneId = "", ParameterOverride = null };
+        var bad = alpha with { Id = "Wizard-short", GeneId = "", Sequence = sequence[..45], ParameterOverride = new() { IncludedStart = 80, IncludedLength = 10 } };
         var shell = new MainWindow(vm) { Owner = owner, ShowInTaskbar = false, ShowActivated = false,
             WindowStartupLocation = WindowStartupLocation.Manual, Left = -20000, Top = -20000 };
         try
@@ -72,6 +73,23 @@ internal static class DesignWizardChecks
             var plan = Wait(vm.PrepareWizardExportAsync(batch.Results), dispatcher) ?? throw new Exception(vm.Status);
             Check(plan.Report.Genes.Count == 3 && plan.Choices.Count == 2 && plan.Report.Genes.Single(g => g.Gene == bad.Id).Status == "未导出",
                 "Guided smart export ranks only this design batch, explaining the failed member");
+            var rows = WizardGeneRow.From(plan).ToList();
+            foreach (var choice in plan.Choices)
+            {
+                var picked = SmartExportEngine.Candidate(plan.Project, choice);
+                var decision = plan.Project.Runs[choice.RunIndex].SmartExportScreening!.DecisionFor(picked)!;
+                var row = rows.Single(r => r.Gene == choice.Gene);
+                Check(row.Recommended && row.Target == picked.TargetId && row.Forward == picked.Forward.Sequence &&
+                    row.Reverse == picked.Reverse.Sequence && !decision.Excluded &&
+                    ShowsEvidence(row.ForwardEvidence, row.ForwardStructure, decision.Forward) &&
+                    ShowsEvidence(row.ReverseEvidence, row.ReverseStructure, decision.Reverse),
+                    $"The {row.Gene} inline recommendation shows the actual winning pair and its strand-specific screening evidence");
+            }
+            var failedRow = rows.Single(r => r.Gene == bad.Id);
+            Check(!failedRow.Recommended && failedRow.Reason.Contains(batch.Results.Single(r => r.Target.Id == bad.Id).Message) &&
+                string.IsNullOrEmpty(failedRow.Forward) && string.IsNullOrEmpty(failedRow.Reverse),
+                "A failed design has its exact target diagnostic and no borrowed primer sequences");
+            CheckHairpinRejections(plan, Check);
             Check(vm.Snapshot().SmartExportReports.Last().Targets.All(t => t.RunIndex is int n && vm.Runs[n].Target.Id == t.Target &&
                 ReferenceEquals(vm.Runs[n], batch.Results.Single(r => r.Target.Id == t.Target))),
                 "Saved batch audit refers to the actual project history indices");
@@ -132,6 +150,17 @@ internal static class DesignWizardChecks
             OpenAnd(w => { Paste(w, "discard-me", sequence); w.Close(); });
             Check(vm.Targets.Count == originalCount && !vm.Targets.Any(t => t.Id == "discard-me"), "Closing before starting leaves a pasted template outside the project");
             TargetRun? shown = null;
+            var isoform = alpha with { Id = "Wizard-A-isoform" };
+            vm.Targets.Add(isoform);
+            // Revisit a known folded candidate from the suite's synthetic reference sequence.
+            var fold = fixture.Runs.First(r => r.Target.Sequence == sequence).Candidates.First(c =>
+                c.Forward.Sequence.Length == c.Reverse.Sequence.Length && (c.Forward.HairpinTm > 0 || c.Reverse.HairpinTm > 0));
+            var foldTarget = alpha with { Id = "UI-hairpin", GeneId = "", ParameterOverride = new() {
+                MinLength = fold.Forward.Sequence.Length, OptLength = fold.Forward.Sequence.Length, MaxLength = fold.Forward.Sequence.Length,
+                ForwardRegionStart = fold.Forward.Start, ForwardRegionLength = fold.Forward.Sequence.Length,
+                ReverseRegionStart = fold.Reverse.Start, ReverseRegionLength = fold.Reverse.Sequence.Length } };
+            vm.Targets.Add(foldTarget);
+            originalCount = vm.Targets.Count;
             OpenAnd(w =>
             {
                 w.Width = 760; w.Height = 580;
@@ -157,14 +186,55 @@ internal static class DesignWizardChecks
                 Click((Button)w.FindName("BackButton")); w.UpdateLayout();
                 Check(((FrameworkElement)w.FindName("InputPage")).IsVisible && vm.Targets.Count == originalCount,
                     "Returning from review preserves choices without running or committing templates");
+                foreach (var item in inputs.Items.Cast<WizardInput>().Where(i => i.Target.Id == alpha.Id || i.Target.Id == isoform.Id || i.Target.Id == bad.Id || i.Target.Id == foldTarget.Id))
+                    item.Included = true;
+                var tablesBefore = Directory.GetFiles(work, "*.xlsx").Concat(Directory.GetFiles(work, "*.csv")).ToHashSet();
                 Click(next); Click((Button)w.FindName("StartButton"));
                 Pump(() => ((FrameworkElement)w.FindName("ResultPage")).IsVisible, dispatcher);
                 Settle(w);
                 var grid = (DataGrid)w.FindName("ResultsGrid");
-                Check(grid.Items.Count == 2 && ((Button)w.FindName("ExportButton")).IsEnabled,
-                    "The actual result page provides both completed rows and scoped smart export");
-                capture(w, "wizard-results.png");
-                grid.SelectedIndex = 0;
+                var uiRows = grid.Items.Cast<WizardGeneRow>().ToList();
+                Check(uiRows.Count == 5 && uiRows.Count(r => r.Recommended) == 4 && ((Button)w.FindName("ExportButton")).IsEnabled,
+                    "Six guided targets show five gene outcomes automatically before export, including a design failure");
+                var family = uiRows.Single(r => r.Gene == alpha.GeneId);
+                Check(family.Targets.ToHashSet().SetEquals([alpha.Id, isoform.Id]) && family.Recommended,
+                    "Two transcripts mapped to the same gene share one recommendation and both source targets");
+                grid.SelectedItem = family; Settle(w);
+                Check(((FrameworkElement)w.FindName("RecommendedPanel")).IsVisible &&
+                    ((ComboBox)w.FindName("SourceTargetBox")).Items.Count == 2 &&
+                    ElementText(w, "ForwardStructureText") == family.ForwardStructure && ElementText(w, "ReverseStructureText") == family.ReverseStructure &&
+                    ElementText(w, "ForwardEvidenceText") == family.ForwardEvidence && ElementText(w, "ReverseEvidenceText") == family.ReverseEvidence,
+                    "Selecting the gene shows both source targets and both recommendation structures directly in the guide");
+                var folded = uiRows.Single(r => r.Gene == foldTarget.Id);
+                grid.SelectedItem = folded; grid.ScrollIntoView(folded); Settle(w);
+                var nonemptyStructure = folded.ForwardStructure.Length > 0 ? "ForwardStructureText" : "ReverseStructureText";
+                Check(folded.Recommended && (folded.ForwardStructure.Length > 0 || folded.ReverseStructure.Length > 0) &&
+                    ((FrameworkElement)w.FindName(nonemptyStructure)).IsVisible && ElementText(w, nonemptyStructure).Contains('/'),
+                    "The guide renders a real, nonempty hairpin pairing diagram for a recommended strand");
+                CaptureViewport(w, work, "wizard-results.png");
+                w.Width = 530; w.Height = 420; Settle(w);
+                grid.ScrollIntoView(folded);
+                var scroll = (ScrollViewer)w.FindName("DetailsScroll");
+                var structure = (FrameworkElement)w.FindName(nonemptyStructure);
+                structure.BringIntoView(); Settle(w);
+                var viewport = Children<ScrollContentPresenter>(scroll).First();
+                var diagram = structure.TransformToAncestor(viewport).TransformBounds(new Rect(structure.RenderSize));
+                Check(diagram.Top >= -1 && diagram.Bottom <= viewport.ActualHeight + 1 && diagram.Height > 0 &&
+                    ((Button)w.FindName("ViewButton")).IsVisible && ((Button)w.FindName("ExportButton")).IsVisible,
+                    "At minimum size the complete hairpin diagram scrolls into view with result actions still available");
+                CaptureViewport(w, work, "wizard-results-compact.png");
+                var failed = uiRows.Single(r => r.Gene == bad.Id);
+                grid.SelectedItem = failed; grid.ScrollIntoView(failed); Settle(w);
+                Check(((FrameworkElement)w.FindName("ReasonPanel")).IsVisible &&
+                    !((FrameworkElement)w.FindName("RecommendedPanel")).IsVisible && ElementText(w, "ReasonText") == failed.Reason &&
+                    failed.Reason.Contains(vm.Runs.Last(r => r.Target.Id == bad.Id).Message),
+                    "At compact size switching to a failed gene replaces the previous pair with the concrete failure reason");
+                CaptureViewport(w, work, "wizard-results-failure.png");
+                grid.SelectedItem = uiRows.Single(r => r.Gene == "UI-A"); Settle(w);
+                Check(!((FrameworkElement)w.FindName("ReasonPanel")).IsVisible &&
+                    ((FrameworkElement)w.FindName("RecommendedPanel")).IsVisible && !w.OwnedWindows.Cast<Window>().Any() &&
+                    tablesBefore.SetEquals(Directory.GetFiles(work, "*.xlsx").Concat(Directory.GetFiles(work, "*.csv"))),
+                    "Switching back to a recommendation leaves no stale failure, export window or output table");
                 shown = vm.Runs.Last(r => r.Target.Id == "UI-A");
                 Click((Button)w.FindName("ViewButton"));
             });
@@ -178,6 +248,54 @@ internal static class DesignWizardChecks
             SynchronizationContext.SetSynchronizationContext(previous);
         }
         return count;
+    }
+    private static string ElementText(Window w, string name) => w.FindName(name) switch
+    {
+        TextBlock block => block.Text,
+        TextBox box => box.Text,
+        _ => throw new InvalidOperationException($"Expected text control: {name}")
+    };
+    private static void CaptureViewport(Window w, string work, string filename)
+    {
+        // Render the HWND root at its own size, including ancestor clipping and window margins.
+        var visual = (FrameworkElement)PresentationSource.FromVisual(w)!.RootVisual;
+        var image = new RenderTargetBitmap((int)Math.Ceiling(visual.ActualWidth), (int)Math.Ceiling(visual.ActualHeight), 96, 96, PixelFormats.Pbgra32);
+        image.Render(visual);
+        var output = new PngBitmapEncoder(); output.Frames.Add(BitmapFrame.Create(image));
+        using var stream = File.Create(Path.Combine(work, filename)); output.Save(stream);
+    }
+    private static bool ShowsEvidence(string metrics, string structure, HairpinEvidence evidence)
+    {
+        if (!evidence.HasStructure) return metrics.Contains("未预测到稳定发卡") && structure.Length == 0;
+        return evidence.TmC is double tm && evidence.DeltaGKcal is double dg && metrics.Contains(tm.ToString("F1")) &&
+            metrics.Contains(dg.ToString("F2")) && structure.Contains(evidence.PairingPattern) && structure.Contains(evidence.Sequence);
+    }
+    private static void CheckHairpinRejections(SmartExportPlan original, Action<bool,string> check)
+    {
+        const string gene = "Rejected-family";
+        var project = new ProjectDocument();
+        var report = new SmartExportReport { Genes = [new(gene, "", "", null, null, "", "", null, "未导出", "")] };
+        var expectedReasons = new List<string>();
+        foreach (var choice in original.Choices)
+        {
+            var prior = original.Project.Runs[choice.RunIndex];
+            var c = SmartExportEngine.Candidate(original.Project, choice);
+            var screen = prior.SmartExportScreening!;
+            var evidence = screen.DecisionFor(c)!;
+            var index = project.Runs.Count;
+            // Exercise both risk rules independently without recomputing any structures.
+            var f = evidence.Forward with { HasStructure = index == 0, TmC = 61, DeltaGKcal = -3 };
+            var r = evidence.Reverse with { HasStructure = index == 1, TmC = 58, DeltaGKcal = -3, ThreePrimePaired = true };
+            var rejected = HairpinScreeningEngine.Decide(c.Id, f, r, new());
+            expectedReasons.Add(rejected.Reasons.Single());
+            project.Runs.Add(new() { Target = prior.Target, State = "完成", Candidates = [c],
+                SmartExportScreening = new() { Parameters = screen.Parameters, Decisions = [rejected] } });
+            report.Targets.Add(new(gene, prior.Target.Id, index, 1, 0, 0, 1, 0, "全部触发高风险发卡排除条件。"));
+        }
+        var row = WizardGeneRow.From(new(project, [], report)).Single();
+        check(!row.Recommended && row.CandidateCount == 2 && row.Summary.Contains("高风险发卡") && expectedReasons.All(row.Reason.Contains) &&
+            report.Targets.All(t => row.Reason.Contains(t.Target)) && row.ForwardStructure.Length == 0 && row.ReverseStructure.Length == 0,
+            "A gene excluded solely by hairpins lists both transcripts and each strand-specific temperature or 3′-end threshold decision");
     }
     private static void Click(Button b)
     {

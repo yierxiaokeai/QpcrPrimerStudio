@@ -100,8 +100,9 @@ public partial class MainViewModel
         _ = AutoCheckSettings();
         return ReadParameters();
     }
-    internal string WizardSpecificity => databases.Count == 0 ? "未绑定数据库；本次仅设计候选，不核对数据库特异性。" :
-        AutoSpecificity ? $"随设计检查：{string.Join("、", databases.Keys)}数据库。" : "已绑定数据库，自动特异性检查已关闭。";
+    internal string WizardSpecificity => databases.Count == 0 ? "本次会核对引物与输入序列的匹配情况。未绑定数据库，数据库特异性将标为未检查。" :
+        AutoSpecificity ? $"本次会用已绑定的{string.Join("、", databases.Keys)}数据库检查特异性。" :
+        "已绑定数据库，但自动特异性检查已关闭。缺少数据库核对记录的引物不会被推荐。";
 
     internal async Task<List<TargetRun>> RunWizardDesignAsync(List<WizardInput> selected)
     {

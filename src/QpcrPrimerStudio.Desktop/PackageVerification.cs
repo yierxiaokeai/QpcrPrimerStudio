@@ -141,6 +141,11 @@ internal static class PackageVerification
         var plan = await workspace.PrepareWizardExportAsync(session.Results) ?? throw new InvalidOperationException(workspace.Status);
         if (!plan.Report.Genes.Select(g => g.Gene).Order().SequenceEqual(ids) || plan.Choices.Count != 2)
             throw new InvalidOperationException("The packaged wizard export did not isolate the two selected genes.");
+        var shown = WizardGeneRow.From(plan);
+        if (shown.Count != ids.Length || shown.Any(row => !row.Recommended || row.ForwardEvidence.Length == 0 ||
+                row.ReverseEvidence.Length == 0 || !plan.Report.Genes.Any(g => g.Gene == row.Gene &&
+                    g.Forward5to3 == row.Forward && g.Reverse5to3 == row.Reverse)))
+            throw new InvalidOperationException("The packaged wizard did not show both recommended pairs and their hairpin evidence.");
         var files = ResultExporter.ExportSmart(Path.Combine(folder, "wizard-batch.csv"), plan);
         using var input = File.OpenText(files[0]);
         using var csv = new CsvHelper.CsvReader(input, System.Globalization.CultureInfo.InvariantCulture);
@@ -149,6 +154,6 @@ internal static class PackageVerification
             while (csv.Read()) exportedIds.Add(csv.GetField("Target")!);
         if (files.Count != 2 || !exportedIds.Order().SequenceEqual(ids) || !File.Exists(files[1]))
             throw new InvalidOperationException("The packaged wizard did not export both primer pairs and the audit table.");
-        return new { Targets = session.Results.Count, Pairs = plan.Choices.Count, Files = files.Count };
+        return new { Targets = session.Results.Count, Pairs = plan.Choices.Count, Files = files.Count, DisplayedGenes = shown.Count };
     }
 }
