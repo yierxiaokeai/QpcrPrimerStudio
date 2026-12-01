@@ -14,12 +14,27 @@ internal static class AuditFixChecks
         var tools = Path.Combine(root, "src/QpcrPrimerStudio.Desktop/bin/Debug/net10.0-windows/tools");
         MainViewModel Vm(string profile) => new(tools, Path.Combine(folder, profile));
         var target = seed.Targets[0] with { ExpectedSubjects = ["external-accession"] };
+        foreach (var oversized in new[] { seed.Parameters with { IncludedStart = 2, IncludedLength = int.MaxValue },
+            seed.Parameters with { ExcludedRegions = [new(2, int.MaxValue)] } })
+        {
+            bool rejected = false;
+            try { oversized.Validate(target.Sequence.Length); } catch (ArgumentException) { rejected = true; }
+            Check(rejected, "An oversized search range cannot wrap its endpoint inside the template");
+        }
         var regions = new TargetRegionSettings { AvoidFivePrime = 0, AvoidThreePrime = 0, RequiredTranscripts = ["external-accession"] };
         var core = new Primer3Engine(primer3);
         var external = await core.DesignAsync(target, seed.Parameters, default, regions: regions);
         Check(external.AcceptedCount > 0 && external.Candidates.All(c => c.Assessment.MissingTranscripts.Count == 0),
             "External database expected IDs work without reference annotation in TemplateOnly mode");
         var reference = new ReferenceWorkspace { Version = "audit-fixes", Transcripts = [new() { Id = target.Id, GeneId = "A", Sequence = target.Sequence }] };
+        var assetReference = new ReferenceWorkspace { Assets = [new("Transcriptome", "reference.fa", "match")] };
+        var correct = new DatabaseManifest("A", "转录本", "prefix-a", "match", "a.fa", 1, DateTimeOffset.Now, "fixture");
+        var unrelated = correct with { Name = "B", SourceSha256 = "other" };
+        Check(ReferenceDatabaseBinding.Match(assetReference, [correct, unrelated]).Databases.Single() == correct &&
+            ReferenceDatabaseBinding.Match(assetReference, [unrelated]).Databases.Count == 0,
+            "Opening a reference binds only a database from its own transcriptome, independent of directory order");
+        var ambiguous = ReferenceDatabaseBinding.Match(assetReference, [correct, correct with { Prefix = "prefix-copy" }]);
+        Check(ambiguous.Databases.Count == 0 && ambiguous.Warnings.Count == 1, "Ambiguous reference databases require explicit selection");
         var externalMapped = await core.DesignAsync(target, seed.Parameters, default, regions: regions, reference: reference);
         Check(externalMapped.AcceptedCount > 0, "External expected IDs do not become reference coverage requirements");
         bool invalidCoverage = false;
@@ -96,10 +111,47 @@ internal static class AuditFixChecks
         var retryVm = Vm("retry-history"); var success = Copy(seed.Runs[0]); success.Target = a;
         var oldFailed = new TargetRun { Target = a with { Sequence = a.Sequence + "A" }, State = "失败" };
         retryVm.Restore(new() { Targets = [a, b], Runs = [oldFailed, success, new() { Target = b, State = "无候选" }], Parameters = seed.Parameters, AutoSpecificity = false });
+        retryVm.SelectedTarget = b; retryVm.TemplateText += "A"; retryVm.SelectedTarget = a;
+        await retryVm.RetryFailedCommand.ExecuteAsync(null);
+        Check(retryVm.Runs.Count == 3 && retryVm.Status.Contains(b.Id), "Retry protects edits on a failed background target");
+        retryVm.SelectedTarget = b; retryVm.TemplateText = b.Sequence;
         await retryVm.RetryFailedCommand.ExecuteAsync(null);
         Check(retryVm.Runs.Count == 4 && retryVm.Runs.Last().Target == b && retryVm.Runs.Last().AcceptedCount > 0, "Retry ignores obsolete failures and retries only the latest failed current template");
 
+        var wide = seed.Parameters with { MinProduct = 360, MaxProduct = 410, MinGc = 20, MaxGc = 80 };
+        var protectedRegion = new SequenceRegion(300, 4);
+        var wideTarget = a with { ParameterOverride = wide with { ExcludedRegions = [protectedRegion] } };
+        var wideVm = Vm("wide-retry"); wideVm.Restore(new() { Targets = [wideTarget], Runs = [new() { Target = wideTarget, State = "无候选", UsedParameters = wideTarget.ParameterOverride }], Parameters = wide });
+        await wideVm.RelaxCurrentCommand.ExecuteAsync(null);
+        Check(wideVm.Runs.Count == 2 && wideVm.Runs[^1].UsedParameters is { MaxProduct: 410, MinGc: 20, MaxGc: 80 },
+            "Relaxed retry retains an already wider product and GC interval");
+        Check(wideVm.Runs[^1].UsedParameters!.ExcludedRegions.Contains(protectedRegion), "Relaxed retry retains the target's own excluded interval");
+
+        var validationVm = Vm("invalid-specificity"); validationVm.Restore(new());
+        validationVm.BindDatabase(new("local", "转录本", "local", "local", "local", 1, DateTimeOffset.Now, "fixture"));
+        validationVm.MaxSubjects = "bad";
+        var launch = DesignWizardSession.Open(validationVm); launch.AddPaste("late", a.Sequence);
+        await launch.StartAsync();
+        Check(validationVm.Targets.Count == 0 && launch.Results.Count == 0 && validationVm.Status.Contains("最大命中序列数"),
+            "Invalid shared specificity text is identified before any staged wizard target is added");
+
         var active = Vm("invalid-load"); active.Restore(Copy(seed)); var before = JsonSerializer.Serialize(active.Snapshot(), ProjectStore.JsonOptions);
+        foreach (var mode in new[] { "pair", "fixed" })
+        {
+            var interrupted = Vm("cancel-" + mode); interrupted.Restore(Copy(seed));
+            var pair = seed.Runs[0].Candidates[0];
+            interrupted.ManualForward = pair.Forward.Sequence; interrupted.ManualReverse = pair.Reverse.Sequence;
+            interrupted.AutoSpecificity = true;
+            interrupted.BindDatabase(new("local", "转录本", Path.Combine(folder, "cancel-" + mode, "reference"), "fixture", "", 1, DateTimeOffset.Now, "fixture"));
+            interrupted.PropertyChanged += (_, e) =>
+            {
+                if (e.PropertyName == nameof(MainViewModel.Status) && interrupted.Status.Contains("特异性检查…")) interrupted.CancelCommand.Execute(null);
+            };
+            if (mode == "pair") await interrupted.EvaluateCommand.ExecuteAsync(null);
+            else await interrupted.SearchWithForwardCommand.ExecuteAsync(null);
+            Check(interrupted.Runs.Count == seed.Runs.Count + 1 && interrupted.SelectedRun is { State: "取消", Candidates.Count: > 0 },
+                "Cancelling automatic evidence checking retains the newly generated " + mode + " candidates in their own cancelled run");
+        }
         var malformed = Copy(seed); malformed.Runs[0].Candidates[0].Forward = null!;
         bool restoreRejected = false; try { active.Restore(malformed); } catch (InvalidDataException) { restoreRejected = true; }
         Check(restoreRejected && JsonSerializer.Serialize(active.Snapshot(), ProjectStore.JsonOptions) == before, "Invalid candidate graph is rejected before changing the active project");
@@ -131,6 +183,8 @@ internal static class AuditFixChecks
         var backupVm = Vm("restore-backup"); backupVm.Restore(Copy(seed)); await backupVm.RestoreBackupAsync(archived.Path);
         Check(backupVm.ProjectPath == "尚未保存" && backupVm.HasUnsavedChanges && backupVm.Runs[0].RawOutput == large.Runs[0].RawOutput, "Backup recovery opens an independent unsaved project and preserves the active disk file");
         await File.WriteAllTextAsync(Path.Combine(folder, "backup-footprint.json"), JsonSerializer.Serialize(new { ProjectBytes = new FileInfo(backupPath).Length, CompressedBytes = backups.Sum(b => b.Bytes), Records = backups.Count, Archived = backups.Count(b => b.Archived) }, ProjectStore.JsonOptions));
+        ReferenceSelectionChecks.Run(Vm("reference-reselection"), seed, Check);
+        await SpecificityDraftChecks.RunAsync(Vm("specificity-inputs"), Copy(seed), incomplete, folder, Check);
         return count;
     }
 }

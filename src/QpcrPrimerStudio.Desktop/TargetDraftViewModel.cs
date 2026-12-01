@@ -66,11 +66,12 @@ public partial class MainViewModel
             ExpectedText != string.Join(",", target.ExpectedSubjects) || CoverageText != string.Join(",", CoverageFor(target)))
             throw new InvalidOperationException("当前靶标有未保存的序列或目标信息草稿，请先保存序列再载入引物；原始输入已保留。");
     }
-    private void RequireSavedTargetInputs(bool includeSelected)
+    private void RequireSavedTargetInputs(bool includeSelected, IReadOnlySet<string>? scope = null)
     {
         var pending = new List<string>();
         foreach (var target in Targets)
         {
+            if (scope is not null && !scope.Contains(target.Id)) continue;
             var current = target.Id == SelectedTarget?.Id;
             if (current && !includeSelected) continue; // Batch design applies the visible editor itself.
             var draft = current ? CurrentEditorDraft() : targetDrafts.GetValueOrDefault(target.Id);

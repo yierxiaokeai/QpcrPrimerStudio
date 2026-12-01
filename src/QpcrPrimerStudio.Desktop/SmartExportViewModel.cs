@@ -11,47 +11,76 @@ public partial class MainViewModel
     private List<SmartExportReport> smartExportReports = [];
 
     [RelayCommand(CanExecute = nameof(CanWork))]
-    private async Task SmartExportAsync()
+    private Task SmartExportAsync() => PreviewExportAsync(Application.Current.MainWindow, null);
+
+    public Task ShowWizardExportAsync(Window owner, IReadOnlyList<TargetRun> runs) => PreviewExportAsync(owner, runs);
+
+    private async Task PreviewExportAsync(Window owner, IReadOnlyList<TargetRun>? runs)
     {
-        var plan = await PrepareSmartExportAsync();
+        var plan = await PrepareExportAsync(runs);
         if (plan is null) return;
-        var preview = new SmartExportDialog(plan) { Owner = Application.Current.MainWindow };
+        var preview = new SmartExportDialog(plan) { Owner = owner };
         if (preview.ShowDialog() != true) return;
         TryAction(() =>
         {
-            if (SmartExportEngine.DesignFingerprint(Snapshot()) != plan.ContentFingerprint)
+            if (SmartExportEngine.DesignFingerprint(ExportSource(runs)) != plan.ContentFingerprint)
                 throw new InvalidOperationException("设计数据已变化，请重新准备智能导出。");
             var dialog = new SaveFileDialog { Filter = "Excel 工作簿|*.xlsx|CSV 表格|*.csv", FileName = "qPCR-智能引物.xlsx" };
-            if (dialog.ShowDialog() != true) return;
+            if (dialog.ShowDialog(owner) != true) return;
             var files = ResultExporter.ExportSmart(dialog.FileName, plan);
             Status = $"智能导出完成：{plan.Choices.Count} 个基因各一对，{plan.MissingGenes} 个基因未导出；" + string.Join("；", files);
         });
     }
 
-    public async Task<SmartExportPlan?> PrepareSmartExportAsync()
+    public Task<SmartExportPlan?> PrepareSmartExportAsync() => PrepareExportAsync(null);
+    public Task<SmartExportPlan?> PrepareWizardExportAsync(IReadOnlyList<TargetRun> runs) => PrepareExportAsync(runs);
+
+    private ProjectDocument ExportSource(IReadOnlyList<TargetRun>? runs)
+    {
+        if (runs is null) return Snapshot();
+        if (runs.Count == 0) throw new InvalidOperationException("本次尚无设计任务。");
+        var ids = runs.Select(r => r.Target.Id).ToHashSet(StringComparer.Ordinal);
+        var targets = Targets.Where(t => ids.Contains(t.Id)).ToList();
+        if (targets.Count != runs.Count || ids.Count != runs.Count)
+            throw new InvalidOperationException("本次设计的靶标已变化，请重新设计。");
+        foreach (var target in targets)
+        {
+            var latest = Runs.LastOrDefault(r => r.Target.Id == target.Id && r.Target.Sequence == target.Sequence);
+            if (latest is null || !runs.Contains(latest)) throw new InvalidOperationException($"“{target.Id}”的设计已更新，请重新选择。");
+        }
+        var candidates = runs.SelectMany(r => r.Candidates).Select(c => c.Id).ToHashSet(StringComparer.Ordinal);
+        return new ProjectDocument { Targets = targets, Runs = runs.ToList(), Parameters = ReadParameters(), RegionSettings = ReadRegionSettings(),
+            Reference = reference, Databases = databases.Values.ToList(), AutoSpecificity = AutoSpecificity, HairpinSettings = HairpinSettings,
+            UseSharedSearchParameters = UseSharedSearchParameters, Assays = assays.Where(a => candidates.Contains(a.CandidateId)).ToList(),
+            Experiments = experiments.Where(e => candidates.Contains(e.CandidateId)).ToList() };
+    }
+    private async Task<SmartExportPlan?> PrepareExportAsync(IReadOnlyList<TargetRun>? runs)
     {
         SmartExportPlan? result = null;
         await Busy(async token =>
         {
             await FlushSelectionSavesAsync();
-            RequireSavedTargetInputs(includeSelected: true);
-            var source = Snapshot();
+            var ids = runs?.Select(r => r.Target.Id).ToHashSet(StringComparer.Ordinal);
+            RequireSavedTargetInputs(true, ids);
+            var source = ExportSource(runs);
             var plan = await new SmartExportEngine(Path.Combine(Path.GetDirectoryName(paths.Primer3)!, "ntthal.exe"))
                 .PrepareAsync(source, HairpinSettings, token, (done, total, id) =>
                 {
                     Progress = done * 100d / total; Status = $"智能导出：核对候选 {done}/{total} · {id}";
                 });
             token.ThrowIfCancellationRequested();
-            RequireSavedTargetInputs(includeSelected: true);
-            if (SmartExportEngine.DesignFingerprint(Snapshot()) != plan.Report.SourceFingerprint)
+            RequireSavedTargetInputs(true, ids);
+            if (SmartExportEngine.DesignFingerprint(ExportSource(runs)) != plan.Report.SourceFingerprint)
                 throw new InvalidOperationException("筛选期间设计数据发生变化，本次预览未应用，请重新准备。");
             foreach (var index in plan.Report.Targets.Where(t => t.RunIndex is not null).Select(t => t.RunIndex!.Value).Distinct())
             {
-                Runs[index].SmartExportScreening = plan.Project.Runs[index].SmartExportScreening;
-                for (var c = 0; c < Runs[index].Candidates.Count; c++)
-                    Runs[index].Candidates[c].Assessment = plan.Project.Runs[index].Candidates[c].Assessment;
+                var run = source.Runs[index];
+                run.SmartExportScreening = plan.Project.Runs[index].SmartExportScreening;
+                for (var c = 0; c < run.Candidates.Count; c++)
+                    run.Candidates[c].Assessment = plan.Project.Runs[index].Candidates[c].Assessment;
             }
-            smartExportReports.Add(plan.Report); dirty = true; RefreshHairpinView();
+            smartExportReports.Add(runs is null ? plan.Report : plan.Report.WithRunIndices(i => Runs.IndexOf(source.Runs[i])));
+            dirty = true; RefreshHairpinView();
             Status = $"智能导出预览：{plan.Choices.Count} 个基因已选出，{plan.MissingGenes} 个基因无可导出结果。";
             result = plan;
         });

@@ -80,9 +80,9 @@ public sealed record DesignParameters
         if (values.Any(v => !double.IsFinite(v)) || MonovalentMm < 0 || MagnesiumMm < 0 || DntpMm < 0 || PrimerNm <= 0)
             throw new ArgumentException("反应浓度及热力学设置须为有效数值。");
         if (IncludedStart < 1 || IncludedStart > sequenceLength || IncludedLength < 0 ||
-            (IncludedLength > 0 && IncludedStart - 1 + IncludedLength > sequenceLength))
+            (IncludedLength > 0 && (long)IncludedStart - 1 + IncludedLength > sequenceLength))
             throw new ArgumentException("包含区域超出模板范围。");
-        if (ExcludedRegions.Any(r => r.Start < 1 || r.Length < 1 || r.Start - 1 + r.Length > sequenceLength))
+        if (ExcludedRegions.Any(r => r.Start < 1 || r.Length < 1 || (long)r.Start - 1 + r.Length > sequenceLength))
             throw new ArgumentException("排除区域超出模板范围。");
         foreach (var region in new[] { (ForwardRegionStart, ForwardRegionLength), (ReverseRegionStart, ReverseRegionLength) })
             if (region.Item1 < 1 || region.Item1 > sequenceLength || region.Item2 < 0 ||
@@ -159,6 +159,7 @@ public sealed class ProjectDocument
     public List<AssayRecord> Assays { get; set; } = [];
     public List<DatabaseManifest> Databases { get; set; } = [];
     public bool AutoSpecificity { get; set; } = true;
+    public SpecificityInputDraft SpecificityInputs { get; set; } = new();
     public List<SinglePrimerSearch> SinglePrimerSearches { get; set; } = [];
     public List<OligoInspection> OligoInspections { get; set; } = [];
     public HairpinScreenSettings HairpinSettings { get; set; } = new();
@@ -189,8 +190,18 @@ public sealed record ExperimentRecord(string CandidateId, DateTimeOffset Recorde
     string ProductConfirmation, string StandardCurve, string Efficiency, string Ntc, string NoRt, string Notes);
 public sealed record DatabaseManifest(string Name, string Kind, string Prefix, string SourceSha256,
     string SourcePath, int SequenceCount, DateTimeOffset CreatedAt, string ToolVersion);
+// Keep the editor text until a check runs. Reports carry the validated settings used by that check.
+public sealed record SpecificityInputDraft(string MaxMismatches = "3", string MaxThreePrimeMismatches = "1",
+    string MaxProduct = "5000", string MaxSubjects = "10000");
 public sealed record SpecificitySettings(int MaxMismatches = 3, int MaxThreePrimeMismatches = 1,
-    int ThreePrimeBases = 5, int MaxProduct = 5000, int MaxSubjects = 10000);
+    int ThreePrimeBases = 5, int MaxProduct = 5000, int MaxSubjects = 10000)
+{
+    public void Validate()
+    {
+        if (MaxMismatches < 0 || MaxThreePrimeMismatches < 0 || ThreePrimeBases < 1 || MaxProduct < 40 || MaxSubjects < 1)
+            throw new ArgumentException("特异性参数无效：错配数不能为负，产物上限至少 40 bp，最大命中序列数至少为 1。");
+    }
+}
 public sealed record BindingSite(string QueryId, string SubjectId, long Start, long End, bool Plus,
     int Mismatches, int ThreePrimeMismatches)
 {

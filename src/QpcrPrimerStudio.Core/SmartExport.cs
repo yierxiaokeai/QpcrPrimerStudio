@@ -23,6 +23,12 @@ public sealed class SmartExportReport
     public string RankingRule { get; set; } = "排除质量拒绝、未评分、目标结合错配/插缺或未核对及高风险发卡后，按综合评分降序；已绑定数据库须完成检查，每个预期靶标须有零错配且无插缺的完整 F/R 产物。未绑定数据库时仅确认模板结合；同分按原始排名、Primer3 penalty、靶标 ID、候选 ID 升序。";
     public List<SmartGeneResult> Genes { get; set; } = [];
     public List<SmartTargetResult> Targets { get; set; } = [];
+    public SmartExportReport WithRunIndices(Func<int, int> map)
+    {
+        var result = (SmartExportReport)MemberwiseClone();
+        result.Targets = Targets.Select(t => t.RunIndex is int index ? t with { RunIndex = map(index) } : t).ToList();
+        return result;
+    }
 }
 public sealed record SmartExportPlan(ProjectDocument Project, List<SmartExportChoice> Choices, SmartExportReport Report)
 {

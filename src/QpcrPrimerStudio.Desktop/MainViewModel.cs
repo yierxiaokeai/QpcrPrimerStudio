@@ -97,7 +97,8 @@ public partial class MainViewModel : ObservableObject
             if (typeof(DesignParameters).GetProperty(e.PropertyName) is not null || e.PropertyName is nameof(ReturnCount) or nameof(ExcludedText)
                 or nameof(JunctionText) or nameof(ExpectedText) or nameof(CoverageText) or nameof(RegionMode) or nameof(ExpressionMode) or nameof(AvoidFivePrime)
                 or nameof(AvoidThreePrime) or nameof(AvoidVariants) or nameof(RejectTerminalVariants) or nameof(VariantTerminalBases)) dirty = true;
-            if (e.PropertyName is nameof(ScoreWeightsText) or nameof(AutoSpecificity)) dirty = true;
+            if (e.PropertyName is nameof(ScoreWeightsText) or nameof(AutoSpecificity) or nameof(MaxMismatches) or nameof(MaxThreePrimeMismatches)
+                or nameof(SpecificityMaxProduct) or nameof(MaxSubjects)) dirty = true;
         };
         if (!File.Exists(paths.Primer3)) Status = "Primer3 工具缺失，请运行项目工具安装脚本。";
     }
@@ -191,6 +192,7 @@ public partial class MainViewModel : ObservableObject
     }
     public ProjectDocument Snapshot() => new() { Targets = Targets.ToList(), Runs = Runs.ToList(), Parameters = ReadParameters(), Experiments = experiments.ToList(),
         Reference = reference, RegionSettings = ReadRegionSettings(), Assays = assays.ToList(), Databases = databases.Values.ToList(), AutoSpecificity = AutoSpecificity,
+        SpecificityInputs = new(MaxMismatches, MaxThreePrimeMismatches, SpecificityMaxProduct, MaxSubjects),
         SinglePrimerSearches = SinglePrimerSearches.ToList(), OligoInspections = OligoInspections.ToList(), HairpinSettings = HairpinSettings,
         EditorDraft = CurrentEditorDraft(), TargetDrafts = SnapshotTargetDrafts(), UnassignedDraft = SnapshotUnassignedDraft(), ParameterRecommendations = parameterRecommendations.ToList(),
         UseSharedSearchParameters = UseSharedSearchParameters, SmartExportReports = smartExportReports.ToList() };
@@ -226,6 +228,7 @@ public partial class MainViewModel : ObservableObject
         LoadParameters(project.Parameters); LoadRegions(project.RegionSettings); HairpinSettings = project.HairpinSettings;
         reference = project.Reference; assays = project.Assays.ToList(); databases.Clear(); foreach (var db in project.Databases) databases[db.Kind] = db;
         AutoSpecificity = project.AutoSpecificity; RefreshReference(); UpdateDatabaseSummary();
+        (MaxMismatches, MaxThreePrimeMismatches, SpecificityMaxProduct, MaxSubjects) = project.SpecificityInputs;
         SelectedTarget = Targets.FirstOrDefault(); SelectedRun = Runs.LastOrDefault();
         if (project.EditorDraft is { } draft)
         {
@@ -303,6 +306,7 @@ public partial class MainViewModel : ObservableObject
     public async Task DesignTargetsAsync(List<SequenceTarget> targets, DesignParameters parameters, CancellationToken token)
     {
         var engine = new Primer3Engine(paths.Primer3);
+        var specificity = AutoCheckSettings();
         var commonRegions = ReadRegionSettings();
         var jobReference = reference;
         var jobInputs = targets.Select(t => RegionsForTarget(commonRegions, t)).ToList();
@@ -318,7 +322,7 @@ public partial class MainViewModel : ObservableObject
                 token.ThrowIfCancellationRequested();
                 started = true; Status = $"设计 {i + 1}/{targets.Count}：{target.Id}";
                 run = await engine.DesignAsync(target, parameters, token, regions: jobInputs[i], reference: jobReference);
-                await CheckRunSpecificityAsync(run, token);
+                await CheckRunSpecificityAsync(run, token, specificity);
             }
             catch (OperationCanceledException)
             {
@@ -329,7 +333,7 @@ public partial class MainViewModel : ObservableObject
                     Runs.Add(new TargetRun { Target = remaining, State = "取消", Message = "用户取消，尚未开始此靶标。" });
                 throw;
             }
-            catch (Exception ex) { run = new TargetRun { Target = target, State = "失败", Message = ex.Message }; }
+            catch (Exception ex) { run ??= new TargetRun { Target = target }; run.State = "失败"; run.Message += "\n" + ex.Message; }
             Runs.Add(run); SelectedRun = run; dirty = true; Progress = (i + 1) * 100d / targets.Count;
         }
         var completed = Runs.Skip(firstRun).Count(r => r.State == "完成" && r.AcceptedCount > 0);
@@ -375,7 +379,7 @@ public partial class MainViewModel : ObservableObject
     {
         if (candidates.Count == 0) throw new InvalidOperationException("没有待检查的候选。");
         if (!databases.TryGetValue(DatabaseKind, out var db)) throw new InvalidOperationException("请先建立或打开此类型数据库。");
-        var settings = new SpecificitySettings(Int(MaxMismatches), Int(MaxThreePrimeMismatches), 5, Int(SpecificityMaxProduct), Int(MaxSubjects));
+        var settings = ReadSpecificitySettings();
         for (var i = 0; i < candidates.Count; i++)
         {
             await WaitForResume(token); token.ThrowIfCancellationRequested(); var c = EditableCandidate(candidates[i]);

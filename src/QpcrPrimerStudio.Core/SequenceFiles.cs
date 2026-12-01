@@ -13,10 +13,19 @@ public static class SequenceFiles
         using var stream = File.OpenRead(path);
         ISequenceParser parser = Path.GetExtension(path).ToLowerInvariant() is ".gb" or ".gbk" or ".genbank"
             ? new GenBankParser() : new FastAParser();
+        return ReadTargets(parser, stream, Path.GetFullPath(path));
+    }
+    public static List<SequenceTarget> ReadFastaText(string text)
+    {
+        using var stream = new MemoryStream(System.Text.Encoding.UTF8.GetBytes(text.Trim()));
+        return ReadTargets(new FastAParser(), stream, "粘贴 FASTA");
+    }
+    private static List<SequenceTarget> ReadTargets(ISequenceParser parser, Stream stream, string source)
+    {
         var targets = parser.Parse(stream).Select(s => new SequenceTarget
         {
             Id = s.ID.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries).FirstOrDefault() ?? "sequence",
-            Sequence = new string(s.Select(b => (char)b).ToArray()).ToUpperInvariant(), Source = Path.GetFullPath(path)
+            Sequence = new string(s.Select(b => (char)b).ToArray()).ToUpperInvariant(), Source = source
         }).ToList();
         if (targets.Count == 0) throw new InvalidDataException("文件中没有序列。");
         if (targets.Select(t => t.Id).Distinct(StringComparer.Ordinal).Count() != targets.Count)

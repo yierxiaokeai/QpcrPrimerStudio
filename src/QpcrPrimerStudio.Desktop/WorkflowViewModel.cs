@@ -100,18 +100,28 @@ public partial class MainViewModel
         var loaded = ReferenceImporter.Load(dialog.FileName);
         foreach (var asset in loaded.Assets) if (!File.Exists(asset.Path) || Hashing.File(asset.Path) != asset.Sha256)
             throw new InvalidDataException($"参考文件缺失或已变化：{asset.Path}");
-        var incomingDatabases = new Dictionary<string, DatabaseManifest>();
-        foreach (var path in Directory.EnumerateFiles(Path.GetDirectoryName(dialog.FileName)!, "database.json", SearchOption.AllDirectories))
-        { var db = SpecificityEngine.ReadDatabase(path); incomingDatabases[db.Kind] = db; }
-        reference = loaded; databases.Clear(); foreach (var db in incomingDatabases) databases[db.Key] = db.Value;
-        RefreshReference(); UpdateDatabaseSummary(); dirty = true; Status = "参考项目已打开并核对文件指纹。";
+        var manifests = Directory.EnumerateFiles(Path.GetDirectoryName(dialog.FileName)!, "database.json",
+            new EnumerationOptions { RecurseSubdirectories = true, AttributesToSkip = FileAttributes.ReparsePoint })
+            .Select(SpecificityEngine.ReadDatabase);
+        var (bound, warnings) = ReferenceDatabaseBinding.Match(loaded, manifests);
+        reference = loaded; databases.Clear(); foreach (var db in bound) databases[db.Kind] = db;
+        RefreshReference(); UpdateDatabaseSummary(); dirty = true;
+        Status = "参考项目已打开。" + (warnings.Count == 0 ? "" : string.Join("；", warnings) + "。请在“参考与特异性”手动绑定。");
     });
     [RelayCommand(CanExecute = nameof(CanWork))] private void AddReferenceTarget() => TryAction(() =>
     {
         if (reference is null) throw new InvalidOperationException("请先建立或打开参考项目。");
         var form = new FieldDialog("选择参考靶标", ["Gene ID 或 Transcript ID（精确匹配）"]) { Owner = Application.Current.MainWindow };
         if (form.ShowDialog() != true) return;
-        var id = form.Values[0].Trim();
+        SelectReferenceTarget(form.Values[0], (old, next) => MessageBox.Show(Application.Current.MainWindow,
+            $"工程中的“{old.Id}”（{old.Sequence.Length} nt）与当前参考序列（{next.Sequence.Length} nt）不同。是否用当前参考更新模板？已有设计将保留在任务记录中。",
+            "更新参考靶标", MessageBoxButton.YesNo, MessageBoxImage.Question, MessageBoxResult.No) == MessageBoxResult.Yes);
+    });
+    public bool SelectReferenceTarget(string id, Func<SequenceTarget, SequenceTarget, bool>? confirmReplacement = null)
+    {
+        if (!CanWork()) throw new InvalidOperationException("请等待当前任务结束后再选择参考靶标。");
+        if (reference is null) throw new InvalidOperationException("请先建立或打开参考项目。");
+        id = id.Trim();
         var matches = reference.Transcripts.Where(t => t.Id == id || t.GeneId == id).ToList();
         if (matches.Count == 0) throw new ArgumentException("参考项目中没有此 ID。");
         var transcript = matches.OrderByDescending(t => t.Cds.Sum(c => c.Length)).ThenByDescending(t => t.Sequence.Length).First();
@@ -119,10 +129,32 @@ public partial class MainViewModel
             Source = reference.Name + " " + reference.Version, Junctions = transcript.Junctions, ExonBlocks = transcript.Exons,
             ReferenceGenomeSha256 = reference.Assets.FirstOrDefault(a => a.Role == "Genome")?.Sha256 ?? "", ExpectedSubjects = matches.Select(t => t.Id).ToList() };
         var existing = Targets.FirstOrDefault(t => t.Id == target.Id);
-        if (existing is null) Targets.Add(target); else target = existing;
+        if (existing is null) Targets.Add(target);
+        else
+        {
+            RequireSavedTargetInputs(true, new HashSet<string>(StringComparer.Ordinal) { existing.Id });
+            var draft = SelectedTarget?.Id == existing.Id ? CurrentEditorDraft() : targetDrafts.GetValueOrDefault(existing.Id);
+            var sequenceChanged = existing.Sequence != target.Sequence;
+            if (sequenceChanged)
+            {
+                if (draft is { PrimerDraftModified: true } && (draft.ManualForward.Length > 0 || draft.ManualReverse.Length > 0))
+                    throw new InvalidOperationException($"“{existing.Id}”仍有手工引物草稿。请先应用或清空草稿，再更新参考序列。");
+                if (confirmReplacement?.Invoke(existing, target) != true) return false;
+            }
+            target = target with { ParameterOverride = existing.ParameterOverride, CoverageTranscripts = existing.CoverageTranscripts };
+            Targets[Targets.IndexOf(existing)] = target;
+            if (sequenceChanged || draft is null) targetDrafts.Remove(target.Id);
+            else targetDrafts[target.Id] = draft with { TargetName = target.Id, TemplateText = target.Sequence,
+                JunctionText = string.Join(",", target.Junctions), ExpectedText = string.Join(",", target.ExpectedSubjects),
+                CoverageText = string.Join(",", CoverageFor(target)) };
+            SelectedTarget = target;
+            RestorePrimerDraft(target.Id);
+        }
         SelectedTarget = target; ExpressionMode = matches.Count > 1 ? ExpressionMode.TotalGene : ExpressionMode.TemplateOnly;
-        dirty = true; Status = $"已载入 {transcript.Id}，基因 {transcript.GeneId}，所选目标 {matches.Count} 条转录本。";
-    });
+        dirty = true; Status = $"已载入 {transcript.Id}，基因 {transcript.GeneId}，所选目标 {matches.Count} 条转录本。" +
+            (existing is not null && Runs.Any(r => r.Target.Id == target.Id) ? "已有设计保留在任务记录中；请按当前参考目标重新设计。" : "");
+        return true;
+    }
     [RelayCommand] private void PauseResume()
     {
         if (!IsBusy || !CanPauseTask) return;
@@ -139,18 +171,24 @@ public partial class MainViewModel
         var targets = Targets.Where(t => Runs.LastOrDefault(r => r.Target.Id == t.Id && r.Target.Sha256 == t.Sha256)?.State
             is "失败" or "无候选" or "取消" or "候选全部被质量规则排除").ToList();
         if (targets.Count == 0) throw new InvalidOperationException("没有失败或取消的靶标。");
+        RequireSavedTargetInputs(true, targets.Select(t => t.Id).ToHashSet(StringComparer.Ordinal));
         await DesignTargetsAsync(targets, ReadParameters(), token);
     });
     [RelayCommand(CanExecute = nameof(CanWork))] private async Task RelaxCurrentAsync() => await Busy(async token =>
     {
         if (SelectedRun is null) throw new InvalidOperationException("请选择需要重试的任务。");
-        var p = SelectedRun.UsedParameters ?? ReadParameters();
-        var next = p with { MinTm = Math.Max(50, p.MinTm - 1), MaxTm = Math.Min(75, p.MaxTm + 1),
-            MinGc = Math.Max(25, p.MinGc - 5), MaxGc = Math.Min(75, p.MaxGc + 5), MaxProduct = Math.Min(350, p.MaxProduct + 25),
-            ExcludedRegions = ReadParameters().ExcludedRegions };
-        var target = SelectedRun.Target with { ParameterOverride = null };
+        var current = Targets.FirstOrDefault(t => t.Id == SelectedRun.Target.Id && t.Sequence == SelectedRun.Target.Sequence);
+        var input = current ?? SelectedRun.Target;
+        if (current is not null) RequireSavedTargetInputs(true, new HashSet<string>([current.Id], StringComparer.Ordinal));
+        var configured = input.ParameterOverride ?? ReadParameters();
+        var p = SelectedRun.UsedParameters ?? configured;
+        var next = p with { MinTm = Math.Min(p.MinTm, Math.Max(50, p.MinTm - 1)), MaxTm = Math.Max(p.MaxTm, Math.Min(75, p.MaxTm + 1)),
+            MinGc = Math.Min(p.MinGc, Math.Max(25, p.MinGc - 5)), MaxGc = Math.Max(p.MaxGc, Math.Min(75, p.MaxGc + 5)),
+            MaxProduct = p.MaxProduct >= 350 ? p.MaxProduct : Math.Min(350, p.MaxProduct + 25),
+            ExcludedRegions = configured.ExcludedRegions };
+        var target = input with { ParameterOverride = null };
         await DesignTargetsAsync([target], next, token);
-        Status = "已新建一次放宽 Tm/GC/产物长度的设计；原结果与原参数保留。变异与特异性规则维持当前设置。";
+        Status = $"{(current is null ? "历史模板" : "当前模板")}重试：{Runs[^1].State}，{Runs[^1].AcceptedCount} 对合格候选。原任务仍可查看。";
     });
     [RelayCommand(CanExecute = nameof(CanWork))] private void LockCandidate() => TryAction(() =>
     { var c = RequiredCandidate(); c.Locked = true; dirty = true; Status = "已锁定候选；重算检查时将创建新修订。"; });
@@ -204,10 +242,17 @@ public partial class MainViewModel
         LoadParameters(preset.Parameters); LoadRegions(preset.RegionSettings); AutoSpecificity = preset.AutoSpecificity; dirty = true;
         Status = "预设已载入：" + preset.Name;
     });
-    private async Task CheckRunSpecificityAsync(TargetRun run, CancellationToken token)
+    private SpecificitySettings ReadSpecificitySettings()
     {
-        if (!AutoSpecificity || databases.Count == 0) return;
-        var settings = new SpecificitySettings(Int(MaxMismatches), Int(MaxThreePrimeMismatches), 5, Int(SpecificityMaxProduct), Int(MaxSubjects));
+        static int Field(string value, string name) => int.TryParse(value, out var n) ? n : throw new ArgumentException($"“{name}”须填写整数。");
+        var settings = new SpecificitySettings(Field(MaxMismatches, "最大错配数"), Field(MaxThreePrimeMismatches, "3′ 端错配数"), 5,
+            Field(SpecificityMaxProduct, "特异性产物上限"), Field(MaxSubjects, "最大命中序列数"));
+        settings.Validate(); return settings;
+    }
+    private SpecificitySettings? AutoCheckSettings() => AutoSpecificity && databases.Count > 0 ? ReadSpecificitySettings() : null;
+    private async Task CheckRunSpecificityAsync(TargetRun run, CancellationToken token, SpecificitySettings? settings)
+    {
+        if (settings is null) return;
         var plan = TargetRegionEngine.Plan(run.Target, run.RegionSettings, reference);
         foreach (var candidate in run.Candidates.Where(c => c.Assessment.Accepted))
         foreach (var db in databases.Values)

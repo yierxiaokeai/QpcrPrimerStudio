@@ -74,6 +74,7 @@ public partial class MainViewModel
         var draftForward = ManualForward; var draftReverse = ManualReverse;
         var forward = SequenceFiles.NormalizePrimer(ManualForward);
         var reverse = SequenceFiles.NormalizePrimer(ManualReverse);
+        var specificity = AutoCheckSettings();
         ApplyTemplate();
         var target = SelectedTarget! with { ParameterOverride = null };
         var parent = editParent; var parentTemplateHash = editTemplateHash;
@@ -86,8 +87,7 @@ public partial class MainViewModel
                 candidate.ParentCandidateId = parent.Id;
                 candidate.Revision = parent.Revision + 1;
             }
-        await CheckRunSpecificityAsync(run, token);
-        Runs.Add(run); SelectedRun = run; dirty = true;
+        await RecordEditedRunAsync(run, specificity, token);
         if (run.Candidates.Count > 0 && SelectedTarget?.Id == target.Id && ManualForward == draftForward && ManualReverse == draftReverse)
             primerDraftModified = false;
         ResultsTabIndex = 0;
@@ -104,15 +104,28 @@ public partial class MainViewModel
     {
         var draftForward = ManualForward; var draftReverse = ManualReverse;
         var fixedPrimer = SequenceFiles.NormalizePrimer(keepForward ? ManualForward : ManualReverse);
+        var specificity = AutoCheckSettings();
         ApplyTemplate();
         var target = SelectedTarget!;
         var run = await new Primer3Engine(paths.Primer3).DesignAsync(target, ReadParameters(), token,
             keepForward ? fixedPrimer : null, keepForward ? null : fixedPrimer, ReadRegionSettings(), reference);
-        await CheckRunSpecificityAsync(run, token);
-        Runs.Add(run); SelectedRun = run; dirty = true;
+        await RecordEditedRunAsync(run, specificity, token);
         if (run.Candidates.Count > 0 && SelectedTarget?.Id == target.Id && ManualForward == draftForward && ManualReverse == draftReverse)
             primerDraftModified = false;
         ResultsTabIndex = 0;
         Status = $"固定 {(keepForward ? "Forward" : "Reverse")} 搜索配对结束：{run.State}。";
     });
+    private async Task RecordEditedRunAsync(TargetRun run, SpecificitySettings? specificity, CancellationToken token)
+    {
+        try { await CheckRunSpecificityAsync(run, token, specificity); token.ThrowIfCancellationRequested(); }
+        catch (OperationCanceledException)
+        {
+            run.State = "取消"; run.Message += "\n用户取消后续检查，保留已生成候选和已完成检查。"; throw;
+        }
+        catch (Exception ex)
+        {
+            run.State = "失败"; run.Message += "\n后续检查失败：" + ex.Message; throw;
+        }
+        finally { Runs.Add(run); SelectedRun = run; dirty = true; }
+    }
 }

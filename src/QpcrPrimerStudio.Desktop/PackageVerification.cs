@@ -87,6 +87,7 @@ internal static class PackageVerification
         recovered.SelectedTarget = recovered.Targets.First(t => t.Id != editedId);
         if (await recovered.PrepareSmartExportAsync() is not null || !recovered.Status.Contains(editedId))
             throw new InvalidOperationException("Bundled smart preview accepted a background template draft.");
+        var wizardEvidence = await VerifyWizardBatchAsync(recovered, target.Sequence, folder);
         await AuditPackageVerification.CheckAsync(folder, paths, new() { Targets = [target], Runs = [run], Parameters = parameters });
         await ReauditPackageVerification.CheckAsync(folder, paths, new() { Targets = [target], Runs = [run], Parameters = parameters });
         var window = new MainWindow(vm);
@@ -95,6 +96,13 @@ internal static class PackageVerification
         await app.Dispatcher.InvokeAsync(() => window.UpdateLayout());
         if (window.Icon is null || window.ActualWidth <= 0) throw new InvalidOperationException("Window or icon did not load.");
         app.ShutdownMode = ShutdownMode.OnExplicitShutdown;
+        if (window.FindName("OpenWizardButton") is not System.Windows.Controls.Button { IsVisible: true, IsEnabled: true })
+            throw new InvalidOperationException("The wizard launcher is unavailable in the packaged workbench.");
+        var wizardWindow = new DesignWizardWindow(vm) { Owner = window };
+        wizardWindow.Show();
+        await app.Dispatcher.InvokeAsync(() => wizardWindow.UpdateLayout());
+        if (!wizardWindow.IsVisible || wizardWindow.ActualWidth <= 0) throw new InvalidOperationException("The packaged wizard window did not load.");
+        wizardWindow.Close();
         var searchClose = WindowFrameVerification.CheckDialogClose(new SearchCriteriaDialog(parameters, 600, PrimerSearchKind.Pairs, "", ""));
         var advancedSearchClose = WindowFrameVerification.CheckDialogClose(new SearchCriteriaDialog(parameters, 600, PrimerSearchKind.Pairs, "", "", true));
         var hairpinClose = WindowFrameVerification.CheckDialogClose(new HairpinSettingsDialog(new()));
@@ -110,10 +118,37 @@ internal static class PackageVerification
             SelectionAutoSave = true, FastaImport = true, GenBankImport = true,
             ParameterRecommendation = true, ProjectParameterSharing = true,
             SmartExport = true, SmartBindingFilters = true, IndependentExportFiltersAndDrafts = true, TargetNavigation = true, CheckedOnlyDefault = true,
-            AuditRepairs = true,
+            WizardBatch = wizardEvidence, AuditRepairs = true,
             IndependentReauditRepairs = true,
             RuntimeBundled = File.Exists(Path.Combine(AppContext.BaseDirectory, "System.Private.CoreLib.dll")) && File.Exists(Path.Combine(AppContext.BaseDirectory, "PresentationFramework.dll")),
             HelpTopics = HelpWindow.Topics.Length
         }, new JsonSerializerOptions { WriteIndented = true }));
+    }
+
+    private static async Task<object> VerifyWizardBatchAsync(MainViewModel workspace, string sequence, string folder)
+    {
+        var session = DesignWizardSession.Open(workspace);
+        var oldTargets = workspace.Targets.Count;
+        var oldRuns = workspace.Runs.Count;
+        string[] ids = ["wizard-a", "wizard-b"];
+        session.AddPaste("", $">{ids[0]}\n{sequence}\n>{ids[1]}\n{sequence}\n");
+        if (!session.Review().Select(r => r.Id).SequenceEqual(ids) || workspace.Targets.Count != oldTargets || workspace.Runs.Count != oldRuns)
+            throw new InvalidOperationException("Reviewing the packaged wizard changed the project or design scope.");
+        await session.StartAsync();
+        if (!session.Results.Select(r => r.Target.Id).SequenceEqual(ids) || session.Results.Any(r => r.AcceptedCount == 0) ||
+            workspace.Targets.Count != oldTargets + 2 || workspace.Runs.Count != oldRuns + 2)
+            throw new InvalidOperationException($"The packaged wizard did not design the selected batch: {workspace.Status}");
+        var plan = await workspace.PrepareWizardExportAsync(session.Results) ?? throw new InvalidOperationException(workspace.Status);
+        if (!plan.Report.Genes.Select(g => g.Gene).Order().SequenceEqual(ids) || plan.Choices.Count != 2)
+            throw new InvalidOperationException("The packaged wizard export did not isolate the two selected genes.");
+        var files = ResultExporter.ExportSmart(Path.Combine(folder, "wizard-batch.csv"), plan);
+        using var input = File.OpenText(files[0]);
+        using var csv = new CsvHelper.CsvReader(input, System.Globalization.CultureInfo.InvariantCulture);
+        var exportedIds = new List<string>();
+        if (csv.Read() && csv.ReadHeader())
+            while (csv.Read()) exportedIds.Add(csv.GetField("Target")!);
+        if (files.Count != 2 || !exportedIds.Order().SequenceEqual(ids) || !File.Exists(files[1]))
+            throw new InvalidOperationException("The packaged wizard did not export both primer pairs and the audit table.");
+        return new { Targets = session.Results.Count, Pairs = plan.Choices.Count, Files = files.Count };
     }
 }

@@ -22,7 +22,7 @@ internal static class Program
             root = Path.GetFullPath(args.Length > 0 ? args[0] : Path.Combine(AppContext.BaseDirectory, "../../../../.."));
             work = Path.Combine(root, "artifacts", "checks", DateTime.UtcNow.ToString("yyyyMMdd-HHmmss"));
             Directory.CreateDirectory(work);
-            if (args is [_, "--export-ui" or "--close-ui", var projectPath])
+            if (args is [_, "--export-ui" or "--close-ui" or "--wizard-ui", var projectPath])
                 RenderWindow(ProjectStore.LoadAsync(projectPath).GetAwaiter().GetResult(), args[1]);
             else RunAsync().GetAwaiter().GetResult();
             Console.WriteLine($"PASS: {passed} checks. Evidence: {work}");
@@ -213,6 +213,7 @@ internal static class Program
                 window.Show(); window.UpdateLayout();
                 window.Dispatcher.Invoke(() => { }, System.Windows.Threading.DispatcherPriority.Render);
                 if (focus == "--export-ui") { CheckExportPresentation(window, vm); app.Shutdown(); return; }
+                if (focus == "--wizard-ui") { passed += DesignWizardChecks.Run(window, root, work, project, CaptureLayout); app.Shutdown(); return; }
                 if (focus == "--close-ui")
                 {
                     passed += SelectionAutoSaveUiChecks.Run(window, root, work, project);
@@ -283,6 +284,7 @@ internal static class Program
                 passed += ParameterRecommendationUiChecks.Run(window, root, work, project);
                 passed += TargetNavigationUiChecks.Run(window, root, work, project);
                 passed += ReauditInteractionUiChecks.Run(window, root, work, project);
+                passed += DesignWizardChecks.Run(window, root, work, project, CaptureLayout);
                 app.Shutdown();
             }
             catch (Exception ex) { error = ex; }

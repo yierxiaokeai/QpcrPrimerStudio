@@ -58,6 +58,19 @@ public partial class MainWindow : Window
         }
     }
     private void CloseWindow(object sender, RoutedEventArgs e) => Close();
+    private void OpenWizard(object sender, RoutedEventArgs e)
+    {
+        if (DataContext is not MainViewModel vm || vm.IsBusy) return;
+        var wizard = new DesignWizardWindow(vm) { Owner = this };
+        wizard.ShowDialog();
+        if (wizard.ResultToView is { } run)
+        {
+            WorkspaceTabs.SelectedIndex = 0;
+            vm.SelectedRun = run;
+            vm.ResultsTabIndex = 0;
+            vm.InputExpanded = run.Candidates.Count == 0;
+        }
+    }
     private void OpenHelp(object sender, RoutedEventArgs e)
     {
         var existing = OwnedWindows.OfType<HelpWindow>().FirstOrDefault();

@@ -33,9 +33,7 @@ public sealed class SpecificityEngine(EnginePaths paths)
     public async Task<SpecificityReport> CheckAsync(PrimerCandidate candidate, SequenceTarget target,
         DatabaseManifest db, SpecificitySettings settings, string workRoot, CancellationToken token)
     {
-        if (settings.MaxMismatches < 0 || settings.MaxThreePrimeMismatches < 0 || settings.ThreePrimeBases < 1 ||
-            settings.MaxProduct < 40 || settings.MaxSubjects < 1)
-            throw new ArgumentException("特异性参数无效。");
+        settings.Validate();
         // BLAST 2.14's Windows file APIs do not reliably accept Unicode absolute paths.
         // Execute inside the database volume and pass ASCII relative filenames throughout.
         var folder = Path.Combine(Path.GetDirectoryName(db.Prefix)!, "jobs", Guid.NewGuid().ToString("N"));
