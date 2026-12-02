@@ -1,0 +1,34 @@
+<Window x:Class="QpcrPrimerStudio.Desktop.PasteDirectionWindow"
+ xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+ xmlns:core="clr-namespace:QpcrPrimerStudio.Core;assembly=QpcrPrimerStudio.Core"
+ Title="选择粘贴方向" Width="354" SizeToContent="Height" ResizeMode="NoResize" WindowStartupLocation="CenterOwner"
+ ShowInTaskbar="False" Background="{DynamicResource CardBrush}" FocusManager.FocusedElement="{Binding ElementName=AsIs}">
+ <StackPanel Margin="16">
+  <TextBlock x:Name="Prompt" Style="{StaticResource SectionTitle}"/>
+  <TextBlock Text="以 ACG 为例，选择后立即粘贴。" Style="{StaticResource Caption}" Margin="0,0,0,8"/>
+  <UniformGrid Rows="2" Columns="2" KeyboardNavigation.DirectionalNavigation="Contained">
+   <UniformGrid.Resources>
+    <Style TargetType="TextBlock" BasedOn="{StaticResource {x:Type TextBlock}}">
+     <Setter Property="Foreground" Value="{Binding Path=(TextElement.Foreground), RelativeSource={RelativeSource AncestorType=ContentPresenter}}"/>
+    </Style>
+   </UniformGrid.Resources>
+   <Button x:Name="AsIs" Click="Choose" IsDefault="True" Style="{StaticResource Primary}" Margin="0,0,4,4"
+           HorizontalAlignment="Stretch" Padding="8" AutomationProperties.Name="原样粘贴">
+    <StackPanel><TextBlock HorizontalAlignment="Center" Text="原样"/><TextBlock HorizontalAlignment="Center" FontFamily="Consolas" Text="ACG"/></StackPanel>
+   </Button>
+   <Button x:Name="Reverse" Click="Choose" Tag="{x:Static core:SequenceOrientation.Reverse}" Margin="4,0,0,4"
+           HorizontalAlignment="Stretch" Padding="8" AutomationProperties.Name="粘贴为反向">
+    <StackPanel><TextBlock HorizontalAlignment="Center" Text="反向"/><TextBlock HorizontalAlignment="Center" FontFamily="Consolas" Text="GCA"/></StackPanel>
+   </Button>
+   <Button x:Name="Complement" Click="Choose" Tag="{x:Static core:SequenceOrientation.Complement}" Margin="0,4,4,0"
+           HorizontalAlignment="Stretch" Padding="8" AutomationProperties.Name="粘贴为互补">
+    <StackPanel><TextBlock HorizontalAlignment="Center" Text="互补"/><TextBlock HorizontalAlignment="Center" FontFamily="Consolas" Text="TGC"/></StackPanel>
+   </Button>
+   <Button x:Name="ReverseComplement" Click="Choose" Tag="{x:Static core:SequenceOrientation.ReverseComplement}" Margin="4,4,0,0"
+           HorizontalAlignment="Stretch" Padding="8" AutomationProperties.Name="粘贴为反向互补">
+    <StackPanel><TextBlock HorizontalAlignment="Center" Text="反向互补"/><TextBlock HorizontalAlignment="Center" FontFamily="Consolas" Text="CGT"/></StackPanel>
+   </Button>
+  </UniformGrid>
+  <Button x:Name="CancelPaste" Content="取消" IsCancel="True" HorizontalAlignment="Right" Margin="0,12,0,0"/>
+ </StackPanel>
+</Window>

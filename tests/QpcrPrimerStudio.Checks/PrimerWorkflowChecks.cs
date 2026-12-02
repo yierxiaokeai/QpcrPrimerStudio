@@ -63,7 +63,9 @@ internal static class PrimerWorkflowChecks
             TargetRegionEngine.Plan(target, rejected.RegionSettings, null), null);
         Check(!rechecked.Assessment.Accepted, "Quality recheck preserves engine constraint failures");
         var vm = new MainViewModel(Path.Combine(root, "src/QpcrPrimerStudio.Desktop/bin/Debug/net10.0-windows/tools"), Path.Combine(work, "edit-profile"));
-        vm.Restore(new ProjectDocument { Targets = [target], Runs = [original], Parameters = p, AutoSpecificity = false });
+        var editRun = System.Text.Json.JsonSerializer.Deserialize<TargetRun>(System.Text.Json.JsonSerializer.Serialize(original))!;
+        vm.Restore(new ProjectDocument { Targets = [target], Runs = [editRun], Parameters = p, AutoSpecificity = false });
+        primer = editRun.Candidates[0];
         vm.LoadManualCommand.Execute(null);
         var priorSequence = primer.Forward.Sequence;
         vm.TransformPrimerCommand.Execute("F:ReverseComplement");
@@ -71,18 +73,20 @@ internal static class PrimerWorkflowChecks
         Check(vm.ManualForward == priorSequence, "Editor reverse complement preserves sequence on round trip");
         vm.ManualForward = priorSequence[1..];
         await vm.EvaluateCommand.ExecuteAsync(null);
-        Check(vm.Runs.Count == 2 && vm.SelectedRun!.Candidates.Count == 1 && primer.Forward.Sequence == priorSequence,
-            "Primer edit recomputes without overwriting original candidate");
-        var child = vm.SelectedRun!.Candidates[0];
+        Check(vm.Runs.Count == 1 && vm.SelectedRun!.Candidates.Count == original.Candidates.Count + 1 && primer.Forward.Sequence == priorSequence,
+            "Primer edit appends to the current result table without overwriting original candidates");
+        var child = vm.SelectedCandidate!;
         Check(child.Id != primer.Id && child.ParentCandidateId == primer.Id && child.Revision == primer.Revision + 1 && child.Specificity.Count == 0,
             "Edited revision has lineage and no stale specificity");
         vm.ManualForward = "";
         await vm.EvaluateCommand.ExecuteAsync(null);
-        Check(vm.Runs.Count == 2 && vm.Status.StartsWith("操作失败"), "Empty evaluation cannot start an unconstrained search");
+        Check(vm.Candidates.Count == original.Candidates.Count + 1 && vm.Status.StartsWith("操作失败"), "Empty evaluation cannot start an unconstrained search");
         var path = Path.Combine(work, "edit-revisions.qpcrproject");
         await ProjectStore.SaveAsync(path, vm.Snapshot());
         var loaded = await ProjectStore.LoadAsync(path);
-        Check(loaded.Runs[1].Candidates[0].ParentCandidateId == primer.Id, "Edited lineage survives project round trip");
+        Check(loaded.Runs[0].Candidates[^1].ParentCandidateId == primer.Id &&
+            loaded.Runs[0].Candidates[^1].Origin == CandidateOrigin.Edited && loaded.Runs[0].Candidates[^1].ManualEvaluation?.RawInput.Contains("check_primers") == true,
+            "Edited lineage and the independent engine record survive project round trip");
         loaded.SinglePrimerSearches = [boundedSingle]; loaded.OligoInspections = [oligos];
         vm.Restore(loaded);
         Check(vm.ManualForward == "" && vm.ManualReverse == child.Reverse.Sequence,

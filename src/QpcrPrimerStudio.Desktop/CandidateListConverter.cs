@@ -6,9 +6,11 @@ namespace QpcrPrimerStudio.Desktop;
 
 public sealed class CandidateListConverter : IValueConverter
 {
+    internal static string MetricLabel(PrimerMetrics p) => $"Tm {p.Tm:F1} °C · {p.Sequence.Length} nt · GC {p.Gc:F1}%";
+
     public object Convert(object value, Type targetType, object parameter, CultureInfo culture) => parameter switch
     {
-        "Metrics" when value is PrimerMetrics p => $"Tm {p.Tm:F1} °C · {p.Sequence.Length} nt · GC {p.Gc:F1}%",
+        "Metrics" when value is PrimerMetrics p => MetricLabel(p),
         "PropertyRows" when value is PrimerCandidate c => new[]
         {
             new PrimerPropertyRow("指标", "Forward", "Reverse"),

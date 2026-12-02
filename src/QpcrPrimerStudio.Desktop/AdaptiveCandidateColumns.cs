@@ -80,17 +80,24 @@ public static class AdaptiveCandidateColumns
             {
                 pending = false;
                 if (!grid.IsLoaded) return;
-                var typeface = new Typeface(grid.FontFamily, grid.FontStyle, FontWeights.Normal, grid.FontStretch);
-                foreach (var column in grid.Columns.Where(_ => contentDirty))
+                if (contentDirty)
                 {
-                    var path = Path(column);
-                    if (path is not ("Forward.Sequence" or "Reverse.Sequence")) continue;
-                    var sequences = grid.Items.OfType<PrimerCandidate>().Select(c => path == "Forward.Sequence" ? c.Forward.Sequence : c.Reverse.Sequence);
-                    column.MinWidth = Math.Max(210, sequences.Select(s => new FormattedText(s, CultureInfo.CurrentUICulture,
-                        FlowDirection.LeftToRight, typeface, grid.FontSize, Brushes.Black, VisualTreeHelper.GetDpi(grid).PixelsPerDip)
-                        .WidthIncludingTrailingWhitespace + 22).DefaultIfEmpty(170).Max());
+                    var mono = new Typeface("Consolas");
+                    var metrics = new Typeface(grid.FontFamily, grid.FontStyle, FontWeights.Normal, grid.FontStretch);
+                    var dpi = VisualTreeHelper.GetDpi(grid).PixelsPerDip;
+                    double Measure(string text, Typeface face, double size) => new FormattedText(text,
+                        CultureInfo.CurrentUICulture, FlowDirection.LeftToRight, face, size, Brushes.Black, dpi).Width;
+                    foreach (var column in grid.Columns)
+                    {
+                        var path = Path(column);
+                        if (path is not ("Forward.Sequence" or "Reverse.Sequence")) continue;
+                        var primers = grid.Items.OfType<PrimerCandidate>().Select(c => path == "Forward.Sequence" ? c.Forward : c.Reverse);
+                        var textWidth = primers.Select(p => Math.Max(Measure(p.Sequence, mono, 12),
+                            Measure(CandidateListConverter.MetricLabel(p), metrics, 11))).DefaultIfEmpty(0).Max();
+                        column.MinWidth = Math.Max(160, Math.Ceiling(textWidth) + 16);
+                    }
+                    contentDirty = false;
                 }
-                contentDirty = false;
                 previousBudget = Budget();
                 var flexible = grid.Columns.Where(c => c.Visibility == Visibility.Visible && Weight(c) > 0).ToList();
                 var extra = Math.Max(0, previousBudget - flexible.Sum(c => c.MinWidth));

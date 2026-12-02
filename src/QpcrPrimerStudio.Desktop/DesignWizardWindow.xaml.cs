@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Windows;
 using Microsoft.Win32;
 using QpcrPrimerStudio.Core;
@@ -6,6 +7,7 @@ namespace QpcrPrimerStudio.Desktop;
 
 public partial class DesignWizardWindow : Window
 {
+    private const string WaitBeforeClosing = "请等待当前操作结束后关闭。";
     private readonly DesignWizardSession session;
     private SmartExportPlan? resultPlan;
     private bool working;
@@ -15,13 +17,14 @@ public partial class DesignWizardWindow : Window
     {
         InitializeComponent();
         session = DesignWizardSession.Open(workspace);
+        PlannedTaInput.Text = workspace.HairpinSettings.AnnealingC.ToString(CultureInfo.CurrentCulture);
         DataContext = session;
         var area = SystemParameters.WorkArea;
         MinHeight = Math.Min(MinHeight, area.Height);
         MinWidth = Math.Min(MinWidth, area.Width);
         Height = Math.Min(Height, area.Height);
         Width = Math.Min(Width, area.Width);
-        Closing += (_, e) => { if (working || workspace.IsBusy) { e.Cancel = true; Feedback.Text = "请等待当前操作结束后关闭。"; } };
+        Closing += (_, e) => { if (working || workspace.IsBusy) { e.Cancel = true; Feedback.Text = WaitBeforeClosing; } };
         ShowPage(1);
     }
     private static Visibility Visible(bool show) => show ? Visibility.Visible : Visibility.Collapsed;
@@ -53,23 +56,39 @@ public partial class DesignWizardWindow : Window
     private void Next(object sender, RoutedEventArgs e)
     {
         if (!string.IsNullOrWhiteSpace(PasteText.Text)) { Feedback.Text = "请先将已粘贴的序列添加到清单，或清空文本框。"; return; }
-        try { ReviewGrid.ItemsSource = session.Review(); Specificity.Text = session.Workspace.WizardSpecificity; ShowPage(2); StartButton.Focus(); }
+        try
+        {
+            ReviewGrid.ItemsSource = session.Review();
+            ReviewRegionColumn.Visibility = Visible(session.Goal is not null);
+            Specificity.Text = (session.Goal?.Label ?? "基因表达 RT-qPCR") + " · " + session.Workspace.WizardSpecificity;
+            ShowPage(2); StartButton.Focus();
+        }
         catch (Exception ex) { Feedback.Text = ex.Message; }
     }
     private void Back(object sender, RoutedEventArgs e) => ShowPage(1);
+    private void ReviewInputChanged(object sender, System.Windows.Controls.TextChangedEventArgs e)
+    {
+        if (page == 2 && !working) Feedback.Text = "";
+    }
     private void LockActions(bool locked)
     {
         working = locked;
         CloseButton.IsEnabled = BackButton.IsEnabled = StartButton.IsEnabled = !locked;
-        ResultPage.IsEnabled = AgainButton.IsEnabled = !locked;
+        ReviewPage.IsEnabled = ResultPage.IsEnabled = AgainButton.IsEnabled = !locked;
+        if (!locked && Feedback.Text == WaitBeforeClosing) Feedback.Text = "";
     }
     private async void Start(object sender, RoutedEventArgs e)
     {
         if (working) return;
+        if (!double.TryParse(PlannedTaInput.Text, NumberStyles.Float, CultureInfo.CurrentCulture, out var ta))
+        {
+            Feedback.Text = "请填写计划退火温度 Ta，例如 60 或 62.5（°C）。";
+            PlannedTaInput.Focus(); PlannedTaInput.SelectAll(); return;
+        }
         LockActions(true); Feedback.Text = "";
         try
         {
-            await session.StartAsync();
+            await session.StartAsync(ta);
             if (session.Results.Count == 0) { Feedback.Text = session.Workspace.Status; return; }
             await ScreenResultsAsync();
         }
@@ -96,7 +115,7 @@ public partial class DesignWizardWindow : Window
         ResultsGrid.SelectedItem = rows.FirstOrDefault(r => r.Gene == previousGene) ?? rows.FirstOrDefault();
         var selected = rows.Count(r => r.Recommended);
         Summary.Text = resultPlan is null ? $"本批 {rows.Count} 个基因，筛选未完成。已有候选仍可查看。" :
-            $"本批 {rows.Count} 个基因：{selected} 个有推荐引物，{rows.Count - selected} 个未通过。";
+            $"本批 {rows.Count} 个基因：{selected} 个有推荐引物，{rows.Count - selected} 个未通过。发卡筛选 Ta：{resultPlan.Report.Settings.AnnealingC:g} °C。";
         ExportButton.IsEnabled = resultPlan is not null && selected > 0;
         RetryScreenButton.Visibility = Visible(resultPlan is null);
         ShowPage(3);

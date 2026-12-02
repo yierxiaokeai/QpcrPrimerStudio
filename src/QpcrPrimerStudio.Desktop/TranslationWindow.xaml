@@ -1,0 +1,24 @@
+<Window x:Class="QpcrPrimerStudio.Desktop.TranslationWindow"
+ xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+ Title="翻译为氨基酸" Width="620" Height="355" MinWidth="380" MinHeight="275"
+ WindowStartupLocation="CenterOwner" ShowInTaskbar="False" Background="{DynamicResource CanvasBrush}">
+ <Grid Margin="16">
+  <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/>
+    <RowDefinition Height="*"/><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
+  <TextBlock x:Name="Scope" Style="{StaticResource SectionTitle}" TextWrapping="Wrap"/>
+  <WrapPanel Grid.Row="1" Margin="0,6,0,8">
+   <TextBlock Text="阅读框" VerticalAlignment="Center" Margin="0,0,8,0"/>
+   <ComboBox x:Name="ReadingFrame" Width="149" AutomationProperties.Name="链与阅读框" SelectionChanged="FrameChanged">
+    <ComboBoxItem Content="+1 · 正链"/><ComboBoxItem Content="+2 · 正链"/><ComboBoxItem Content="+3 · 正链"/>
+    <ComboBoxItem Content="−1 · 反向互补链"/><ComboBoxItem Content="−2 · 反向互补链"/><ComboBoxItem Content="−3 · 反向互补链"/>
+   </ComboBox>
+   <TextBlock Text="标准遗传密码表（表 1）" VerticalAlignment="Center" Margin="10,0,0,0" Style="{StaticResource Caption}"/>
+  </WrapPanel>
+  <TextBlock x:Name="Counts" Grid.Row="2" Margin="0,0,0,4" TextWrapping="Wrap" AutomationProperties.LiveSetting="Polite"/>
+  <TextBox x:Name="Protein" Grid.Row="3" IsReadOnly="True" FontFamily="Consolas" FontSize="15" TextWrapping="Wrap"
+    AcceptsReturn="True" VerticalScrollBarVisibility="Auto" AutomationProperties.Name="氨基酸序列"/>
+  <TextBlock Grid.Row="4" Text="* 表示终止密码子，X 表示该密码子不能唯一确定氨基酸。" Margin="0,5,0,8" Style="{StaticResource Caption}"/>
+  <DockPanel Grid.Row="5"><Button x:Name="CopyButton" Content="复制氨基酸序列" Click="Copy" HorizontalAlignment="Left" DockPanel.Dock="Left" Style="{StaticResource Primary}"/>
+   <Button Content="关闭" IsCancel="True" HorizontalAlignment="Right" /></DockPanel>
+ </Grid>
+</Window>

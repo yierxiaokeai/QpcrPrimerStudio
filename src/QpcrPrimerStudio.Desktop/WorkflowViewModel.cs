@@ -38,15 +38,18 @@ public partial class MainViewModel
     [ObservableProperty] private TranscriptAnnotation? displayAnnotation;
     [ObservableProperty] private List<TranscriptVariant> displayVariants = [];
 
-    public TargetRegionSettings ReadRegionSettings() => new()
+    public TargetRegionSettings ReadRegionSettings() => ReadRegionSettings(PcrGoal);
+    private TargetRegionSettings ReadRegionSettings(PcrDesignGoal? goal) => new()
     {
+        PcrGoal = goal,
         Mode = RegionMode, Expression = ExpressionMode, AvoidFivePrime = Int(AvoidFivePrime), AvoidThreePrime = Int(AvoidThreePrime),
         AvoidVariants = AvoidVariants, RejectTerminalVariants = RejectTerminalVariants, VariantTerminalBases = Int(VariantTerminalBases),
         RequiredTranscripts = CoverageText.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).ToList(),
         ScoreWeights = System.Text.Json.JsonSerializer.Deserialize<Dictionary<string, double>>(ScoreWeightsText) ?? throw new ArgumentException("评分权重需为 JSON 对象。")
     };
-    private void LoadRegions(TargetRegionSettings p)
+    private void LoadRegions(TargetRegionSettings p, PcrPurposeDraft? purposeDraft = null)
     {
+        PurposeInput.Load(p.PcrGoal, purposeDraft);
         RegionMode = p.Mode; ExpressionMode = p.Expression; AvoidFivePrime = p.AvoidFivePrime.ToString(); AvoidThreePrime = p.AvoidThreePrime.ToString();
         AvoidVariants = p.AvoidVariants; RejectTerminalVariants = p.RejectTerminalVariants; VariantTerminalBases = p.VariantTerminalBases.ToString();
         ScoreWeightsText = System.Text.Json.JsonSerializer.Serialize(p.ScoreWeights);
@@ -172,7 +175,8 @@ public partial class MainViewModel
             is "失败" or "无候选" or "取消" or "候选全部被质量规则排除").ToList();
         if (targets.Count == 0) throw new InvalidOperationException("没有失败或取消的靶标。");
         RequireSavedTargetInputs(true, targets.Select(t => t.Id).ToHashSet(StringComparer.Ordinal));
-        await DesignTargetsAsync(targets, ReadParameters(), token);
+        var goals = targets.ToDictionary(t => t.Id, t => Runs.Last(r => r.Target.Id == t.Id && r.Target.Sha256 == t.Sha256).RegionSettings.PcrGoal);
+        await DesignTargetsAsync(targets, ReadParameters(), token, goals);
     });
     [RelayCommand(CanExecute = nameof(CanWork))] private async Task RelaxCurrentAsync() => await Busy(async token =>
     {
@@ -187,7 +191,7 @@ public partial class MainViewModel
             MaxProduct = p.MaxProduct >= 350 ? p.MaxProduct : Math.Min(350, p.MaxProduct + 25),
             ExcludedRegions = configured.ExcludedRegions };
         var target = input with { ParameterOverride = null };
-        await DesignTargetsAsync([target], next, token);
+        await DesignTargetsAsync([target], next, token, new Dictionary<string, PcrDesignGoal?> { [target.Id] = SelectedRun.RegionSettings.PcrGoal });
         Status = $"{(current is null ? "历史模板" : "当前模板")}重试：{Runs[^1].State}，{Runs[^1].AcceptedCount} 对合格候选。原任务仍可查看。";
     });
     [RelayCommand(CanExecute = nameof(CanWork))] private void LockCandidate() => TryAction(() =>

@@ -22,7 +22,7 @@ internal static class Program
             root = Path.GetFullPath(args.Length > 0 ? args[0] : Path.Combine(AppContext.BaseDirectory, "../../../../.."));
             work = Path.Combine(root, "artifacts", "checks", DateTime.UtcNow.ToString("yyyyMMdd-HHmmss"));
             Directory.CreateDirectory(work);
-            if (args is [_, "--export-ui" or "--close-ui" or "--wizard-ui", var projectPath])
+            if (args is [_, "--export-ui" or "--close-ui" or "--wizard-ui" or "--sequence-tools-ui" or "--primer-draft-ui", var projectPath])
                 RenderWindow(ProjectStore.LoadAsync(projectPath).GetAwaiter().GetResult(), args[1]);
             else RunAsync().GetAwaiter().GetResult();
             Console.WriteLine($"PASS: {passed} checks. Evidence: {work}");
@@ -214,6 +214,13 @@ internal static class Program
                 window.Dispatcher.Invoke(() => { }, System.Windows.Threading.DispatcherPriority.Render);
                 if (focus == "--export-ui") { CheckExportPresentation(window, vm); app.Shutdown(); return; }
                 if (focus == "--wizard-ui") { passed += DesignWizardChecks.Run(window, root, work, project, CaptureLayout); app.Shutdown(); return; }
+                if (focus == "--sequence-tools-ui")
+                {
+                    passed += SequenceToolsChecks.Run(window, CaptureLayout);
+                    passed += DispatcherErrorChecks.Run(window.Dispatcher, work);
+                    app.Shutdown(); return;
+                }
+                if (focus == "--primer-draft-ui") { passed += PrimerDraftUiChecks.Run(window, root, work, project, CaptureLayout); app.Shutdown(); return; }
                 if (focus == "--close-ui")
                 {
                     passed += SelectionAutoSaveUiChecks.Run(window, root, work, project);
@@ -265,9 +272,16 @@ internal static class Program
                 Assert(((SolidColorBrush)pageTitle.Foreground).Color == ((SolidColorBrush)Application.Current.FindResource("InkBrush")).Color,
                     "Navigation selection color stays in the navigation label");
                 var title = (System.Windows.Controls.TextBlock)window.FindName("HeaderTitleText");
+                var import = (System.Windows.Controls.Button)window.FindName("ImportSequenceButton");
+                var add = (System.Windows.Controls.Button)window.FindName("AddSequenceButton");
+                Assert(Equals(import.Content, "导入序列") && Equals(add.Content, "添加序列")
+                    && import.ActualWidth == add.ActualWidth && import.ActualWidth > 0
+                    && import.TranslatePoint(new Point(), window).X == add.TranslatePoint(new Point(), window).X
+                    && import.HorizontalContentAlignment == HorizontalAlignment.Center && add.HorizontalContentAlignment == HorizontalAlignment.Center,
+                    "Sidebar sequence actions have aligned labels and share the same bounds");
                 var logo = (System.Windows.Controls.Image)window.FindName("HeaderLogo");
                 var progress = (System.Windows.Controls.ProgressBar)window.FindName("TaskProgress");
-                Assert(window.WindowStyle == WindowStyle.None && title.Text.StartsWith("一二 ") && window.Title == "qPCR Primer Studio", "Integrated title has a local-only prefix");
+                Assert(window.WindowStyle == WindowStyle.None && title.Text == "PrimerStudio" && window.Title == "PrimerStudio", "Workbench and Windows title use the product name");
                 Assert(logo.Source is BitmapSource bitmapLogo && bitmapLogo.PixelWidth >= logo.ActualWidth * 4, "Header logo uses a high-resolution source");
                 Assert(!progress.IsVisible, "Idle task progress is hidden");
                 vm.IsBusy = true; window.UpdateLayout();
@@ -285,6 +299,9 @@ internal static class Program
                 passed += TargetNavigationUiChecks.Run(window, root, work, project);
                 passed += ReauditInteractionUiChecks.Run(window, root, work, project);
                 passed += DesignWizardChecks.Run(window, root, work, project, CaptureLayout);
+                passed += SequenceToolsChecks.Run(window, CaptureLayout);
+                passed += DispatcherErrorChecks.Run(window.Dispatcher, work);
+                passed += PrimerDraftUiChecks.Run(window, root, work, project, CaptureLayout);
                 app.Shutdown();
             }
             catch (Exception ex) { error = ex; }
@@ -439,7 +456,8 @@ internal static class Program
             var savedCandidate = vm.SelectedCandidate; var savedParameters = JsonSerializer.Serialize(vm.ReadParameters());
             var score = simpleGrid.Columns.Single(c => c.SortMemberPath == "Assessment.Score");
             Assert(score.Visibility == Visibility.Visible && score.DisplayIndex < simpleGrid.FrozenColumnCount &&
-                simpleGrid.Columns.Count(c => c.Visibility == Visibility.Visible) == 8 &&
+                simpleGrid.Columns.Where(c => c.Visibility == Visibility.Visible).Select(c => c.Header?.ToString())
+                    .ToHashSet().SetEquals(["选", "#", "评分", "来源", "Forward 5′→3′", "Reverse 5′→3′", "错配 F / R", "产物 bp", "特异性"]) &&
                 !VisualChildren<CandidateInspectorView>(workspace).Single().IsVisible &&
                 ((System.Windows.Controls.TabItem)workspace.Items[1]).Visibility == Visibility.Collapsed,
                 $"Simple mode keeps the score fixed and focuses the workspace at {size}");

@@ -1,7 +1,9 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
     <OutputType>WinExe</OutputType><TargetFramework>net10.0-windows</TargetFramework>
-    <UseWPF>true</UseWPF><AssemblyName>QpcrPrimerStudio</AssemblyName>
+    <UseWPF>true</UseWPF><AssemblyName>PrimerStudio</AssemblyName>
+    <Product>PrimerStudio</Product><AssemblyTitle>PrimerStudio</AssemblyTitle>
+    <Version>0.2.4</Version><InformationalVersion>0.2.4</InformationalVersion>
     <ApplicationManifest>app.manifest</ApplicationManifest>
     <ApplicationIcon>Assets/app.ico</ApplicationIcon>
     <IncludeAllContentForSelfExtract>true</IncludeAllContentForSelfExtract>
@@ -10,6 +12,7 @@
   </PropertyGroup>
   <ItemGroup>
     <RuntimeHostConfigurationOption Include="Switch.System.Windows.Appearance.DisableFluentThemeWindowBackdrop" Value="true" />
+    <InternalsVisibleTo Include="QpcrPrimerStudio.Checks" />
     <Resource Include="Assets/app.ico" />
     <Resource Include="Assets/app.png" />
     <ProjectReference Include="../QpcrPrimerStudio.Core/QpcrPrimerStudio.Core.csproj" />

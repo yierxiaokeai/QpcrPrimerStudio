@@ -35,7 +35,7 @@ public partial class MainViewModel
             if (plan.Choices.Count == 0) throw new InvalidOperationException("本次没有可导出的推荐引物。");
             if (SmartExportEngine.DesignFingerprint(ExportSource(runs)) != plan.ContentFingerprint)
                 throw new InvalidOperationException("设计数据已变化，请重新筛选后再导出。");
-            var dialog = new SaveFileDialog { Filter = "Excel 工作簿|*.xlsx|CSV 表格|*.csv", FileName = "qPCR-智能引物.xlsx" };
+            var dialog = new SaveFileDialog { Filter = "Excel 工作簿|*.xlsx|CSV 表格|*.csv", FileName = "推荐引物.xlsx" };
             if (dialog.ShowDialog(owner) != true) return;
             var files = ResultExporter.ExportSmart(dialog.FileName, plan);
             Status = $"智能导出完成：{plan.Choices.Count} 个基因各一对，{plan.MissingGenes} 个基因未导出；" + string.Join("；", files);

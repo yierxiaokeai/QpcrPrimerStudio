@@ -7,7 +7,29 @@ namespace QpcrPrimerStudio.Desktop;
 
 public partial class WorkbenchView : UserControl
 {
-    public WorkbenchView() => InitializeComponent();
+    public WorkbenchView()
+    {
+        InitializeComponent();
+        CandidateGrid.SelectionChanged += (_, _) =>
+        {
+            if (CandidateGrid.SelectedItem is QpcrPrimerStudio.Core.PrimerCandidate { Origin: not QpcrPrimerStudio.Core.CandidateOrigin.Automatic } candidate)
+                CandidateGrid.Dispatcher.InvokeAsync(() => { if (CandidateGrid.SelectedItem == candidate) CandidateGrid.ScrollIntoView(candidate); });
+        };
+    }
+    private void TranslateTemplate(object sender, RoutedEventArgs e)
+    {
+        var input = TargetSequenceInput;
+        var selected = input.SelectionLength > 0;
+        var dna = selected ? input.SelectedText : input.Text;
+        var scope = "整个模板";
+        if (selected)
+        {
+            var start = input.Text.Take(input.SelectionStart).Count(c => !char.IsWhiteSpace(c)) + 1;
+            var count = dna.Count(c => !char.IsWhiteSpace(c));
+            scope = count == 0 ? "当前选区" : $"模板选区 · {start:N0}–{start + count - 1:N0} nt";
+        }
+        new TranslationWindow(dna, scope) { Owner = Window.GetWindow(this) }.ShowDialog();
+    }
     private async void SaveCandidateSelection(object sender, RoutedEventArgs e)
     {
         if (sender is CheckBox { DataContext: QpcrPrimerStudio.Core.PrimerCandidate candidate } && DataContext is MainViewModel vm)

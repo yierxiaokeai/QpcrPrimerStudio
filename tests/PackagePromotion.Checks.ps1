@@ -15,7 +15,7 @@ $state = @{ Mode = 'Pass'; Version = 'first'; Stage = $null }
 function dotnet {
     if ($args[0] -eq 'publish') {
         $state.Stage = $args[[array]::IndexOf($args, '-o') + 1]
-        [IO.File]::WriteAllText((Join-Path $state.Stage 'QpcrPrimerStudio.exe'), $state.Version)
+        [IO.File]::WriteAllText((Join-Path $state.Stage 'PrimerStudio.exe'), $state.Version)
     }
     $global:LASTEXITCODE = 0
 }
@@ -31,7 +31,7 @@ function Expect-Failure([scriptblock]$action, [string]$match) {
 $oldCli = $env:DOTNET_CLI_HOME; $oldCache = $env:NUGET_PACKAGES
 try {
     & $build | Out-Null
-    $stable = Join-Path $fixture 'artifacts/single-file/QpcrPrimerStudio.exe'
+    $stable = Join-Path $fixture 'artifacts/single-file/PrimerStudio.exe'
     Check ([IO.File]::ReadAllText($stable) -eq 'first') 'default output installs the new package'
     $state.Mode = 'Reject'; $state.Version = 'second'
     Expect-Failure { & $build } 'Injected verification failure'
@@ -48,9 +48,15 @@ try {
     Check (([IO.File]::ReadAllText($stable) -eq 'first') -and (Test-Path -LiteralPath (Join-Path ($state.Stage + '.unavailable') 'build-manifest.json'))) 'failed promotion restores the original path and retains the verified candidate'
     $state.Mode = 'Pass'
     & $build | Out-Null
-    Check (([IO.File]::ReadAllText($stable) -eq 'second') -and (@(Get-ChildItem -LiteralPath (Join-Path $fixture 'artifacts/package-history') -Filter 'QpcrPrimerStudio.exe' -File -Recurse).Count -eq 1)) 'successful replacement archives the previous package'
+    Check (([IO.File]::ReadAllText($stable) -eq 'second') -and (@(Get-ChildItem -LiteralPath (Join-Path $fixture 'artifacts/package-history') -Filter 'PrimerStudio.exe' -File -Recurse).Count -eq 1)) 'successful replacement archives the previous package'
     & $build 'artifacts/special/accepted' | Out-Null
     Check (Test-Path -LiteralPath (Join-Path $fixture 'artifacts/special/accepted/build-manifest.json')) 'nested explicit destination is supported'
+    $legacy = Join-Path $fixture 'artifacts/legacy'
+    [IO.Directory]::CreateDirectory($legacy) | Out-Null
+    [IO.File]::WriteAllText((Join-Path $legacy 'QpcrPrimerStudio.exe'), 'previous name')
+    & $build 'artifacts/legacy' | Out-Null
+    Check ((Test-Path -LiteralPath (Join-Path $legacy 'PrimerStudio.exe')) -and
+        (@(Get-ChildItem -LiteralPath (Join-Path $fixture 'artifacts/package-history') -Filter 'QpcrPrimerStudio.exe' -File -Recurse).Count -eq 1)) 'renamed product preserves the previous executable in package history'
     Expect-Failure { & $build 'artifacts' } 'inside project artifacts'
     Expect-Failure { & $build 'artifacts/../tools' } 'inside project artifacts'
     Expect-Failure { & $build 'artifacts/package-history/subdir' } 'cannot be a publication destination'

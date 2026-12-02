@@ -14,12 +14,17 @@ public sealed partial class WizardInput(SequenceTarget target, bool isNew) : Obs
     [ObservableProperty] private bool included = isNew;
 }
 
-public sealed record WizardReviewRow(string Id, string Length, string Product, string Tm, string Settings);
+public sealed record WizardReviewRow(string Id, string Length, string Product, string Tm, string Settings)
+{
+    public string Region { get; init; } = "";
+}
 
 // Sequence selection belongs to this window. Only starting a design adds new targets to the project.
 public sealed class DesignWizardSession(MainViewModel workspace) : ObservableObject
 {
     public MainViewModel Workspace { get; } = workspace;
+    public PcrPurposeInput PurposeInput { get; } = workspace.PurposeInput.Copy();
+    public PcrDesignGoal? Goal { get => PurposeInput.ReadGoal(); set => PurposeInput.Load(value); }
     public ObservableCollection<WizardInput> Inputs { get; } = [];
     public int SelectedCount => Inputs.Count(i => i.Included);
     public string SelectionText => $"已选 {SelectedCount} / {Inputs.Count} 条";
@@ -61,19 +66,29 @@ public sealed class DesignWizardSession(MainViewModel workspace) : ObservableObj
     public List<WizardReviewRow> Review()
     {
         var selected = Inputs.Where(i => i.Included).ToList();
-        var common = Workspace.CheckWizardInputs(selected);
+        var goal = Goal;
+        var common = Workspace.CheckWizardInputs(selected, goal);
         return selected.Select(i =>
         {
             var p = i.Target.ParameterOverride ?? common;
+            if (goal is not null)
+            {
+                try { p = goal.Effective(p, i.Target.Sequence.Length); }
+                catch (ArgumentException ex) { return new WizardReviewRow(i.Target.Id, $"{i.Target.Sequence.Length:N0} nt", "范围不适用", "—", i.Target.ParameterOverride is null ? "工程参数" : "靶标独立参数") { Region = ex.Message }; }
+            }
             return new WizardReviewRow(i.Target.Id, $"{i.Target.Sequence.Length:N0} nt", $"{p.MinProduct}–{p.MaxProduct} bp",
-                $"{p.MinTm:g}–{p.MaxTm:g} °C", i.Target.ParameterOverride is null ? "工程参数" : "靶标独立参数");
+                $"{p.MinTm:g}–{p.MaxTm:g} °C", i.Target.ParameterOverride is null ? "工程参数" : "靶标独立参数") { Region = goal?.PositionLabel(i.Target.Sequence.Length) ?? "" };
         }).ToList();
     }
-    public async Task StartAsync()
+    public Task StartAsync() => StartAsync(Workspace.HairpinSettings.AnnealingC);
+
+    public async Task StartAsync(double plannedAnnealingC)
     {
+        var screening = Workspace.HairpinSettings with { AnnealingC = plannedAnnealingC };
+        screening.Validate();
         Results = [];
         var selected = Inputs.Where(i => i.Included).ToList();
-        Results = await Workspace.RunWizardDesignAsync(selected);
+        Results = await Workspace.RunWizardDesignAsync(selected, Goal, screening);
         foreach (var row in selected.Where(i => i.IsNew && Workspace.Targets.Contains(i.Target))) row.IsNew = false;
     }
     public void ResetSelection()
@@ -86,7 +101,7 @@ public sealed class DesignWizardSession(MainViewModel workspace) : ObservableObj
 
 public partial class MainViewModel
 {
-    internal DesignParameters CheckWizardInputs(List<WizardInput> selected)
+    internal DesignParameters CheckWizardInputs(List<WizardInput> selected, PcrDesignGoal? goal)
     {
         if (selected.Count == 0) throw new InvalidOperationException("请至少勾选一条序列。");
         foreach (var item in selected)
@@ -96,7 +111,7 @@ public partial class MainViewModel
                 throw new InvalidOperationException($"工程中的“{item.Target.Id}”已变化，请重新打开向导。");
         }
         RequireSavedTargetInputs(true, selected.Select(i => i.Target.Id).ToHashSet(StringComparer.Ordinal));
-        _ = ReadRegionSettings();
+        _ = ReadRegionSettings(goal);
         _ = AutoCheckSettings();
         return ReadParameters();
     }
@@ -104,13 +119,15 @@ public partial class MainViewModel
         AutoSpecificity ? $"本次会用已绑定的{string.Join("、", databases.Keys)}数据库检查特异性。" :
         "已绑定数据库，但自动特异性检查已关闭。缺少数据库核对记录的引物不会被推荐。";
 
-    internal async Task<List<TargetRun>> RunWizardDesignAsync(List<WizardInput> selected)
+    internal async Task<List<TargetRun>> RunWizardDesignAsync(List<WizardInput> selected, PcrDesignGoal? goal, HairpinScreenSettings screening)
     {
         if (!CanWork()) throw new InvalidOperationException("请等待当前任务结束。");
         var start = Runs.Count;
         await Busy(async token =>
         {
-            var parameters = CheckWizardInputs(selected);
+            var parameters = CheckWizardInputs(selected, goal);
+            PcrGoal = goal;
+            HairpinSettings = screening;
             foreach (var item in selected.Where(i => i.IsNew)) { Targets.Add(item.Target); dirty = true; }
             await DesignTargetsAsync(selected.Select(i => i.Target).ToList(), parameters, token);
         });

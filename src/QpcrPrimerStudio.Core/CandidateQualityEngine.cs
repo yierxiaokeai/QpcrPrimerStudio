@@ -7,6 +7,12 @@ public static class CandidateQualityEngine
     {
         var result = new CandidateAssessment(); var annotation = reference?.Find(target.Id);
         result.Rejections.AddRange(c.ConstraintWarnings.Select(w => "引物不满足设计条件：" + w));
+        if (settings.PcrGoal is { } goal)
+        {
+            result.PolicyVersion = "conventional-PCR-1";
+            if (!goal.Matches(c, target.Sequence.Length))
+                result.Rejections.Add("引物不符合本次设计范围：" + goal.PositionLabel(target.Sequence.Length));
+        }
         var required = plan.RequiredTranscripts;
         if (required.Count > 0)
         {
@@ -50,7 +56,8 @@ public static class CandidateQualityEngine
         result.Dimers = [Complementarity("F–F", c.Forward.Sequence, c.Forward.Sequence),
             Complementarity("R–R", c.Reverse.Sequence, c.Reverse.Sequence), Complementarity("F–R", c.Forward.Sequence, c.Reverse.Sequence)];
         result.Amplicon = AnalyzeAmplicon(c.Amplicon);
-        result.Gdna = Gdna(c, target, annotation, reference, p);
+        result.Gdna = settings.PcrGoal is null ? Gdna(c, target, annotation, reference, p) :
+            new("N/A", "常规 PCR 不按表达分析的基因组 DNA 污染风险评分。", null, null);
         static double Quality(double value, double maximum) => Math.Clamp(1 - value / Math.Max(maximum, 0.001), 0, 1);
         void Add(string name, double weight, double? quality, string evidence) => result.Components.Add(new(name, weight, quality, evidence));
         Add("Tm", 10, Quality(Math.Max(Math.Abs(c.Forward.Tm - p.OptTm), Math.Abs(c.Reverse.Tm - p.OptTm)), 5), $"{c.Forward.Tm:F2}/{c.Reverse.Tm:F2} °C");
@@ -71,7 +78,10 @@ public static class CandidateQualityEngine
                 result.Rejections.Add(kind + "特异性证据缺少有效查询引物绑定或与当前序列不匹配，请重新检查。");
             if (report?.Products.Any(r => !r.Expected) == true) result.Rejections.Add(kind + "检出潜在非靶向产物，需要复核。");
         }
-        Add("gDNA", 5, result.Gdna.Level switch { "A" => 1, "B" => 0.8, "C" => 0.2, _ => null }, result.Gdna.Evidence);
+        if (settings.PcrGoal is null)
+            Add("gDNA", 5, result.Gdna.Level switch { "A" => 1, "B" => 0.8, "C" => 0.2, _ => null }, result.Gdna.Evidence);
+        else
+            Add(settings.PcrGoal.Label, 10, settings.PcrGoal.Matches(c, target.Sequence.Length) ? 1 : 0, settings.PcrGoal.PositionLabel(target.Sequence.Length));
         var variantsAvailable = reference?.Assets.Any(a => a.Role == "Variants") == true;
         Add("Variants", 5, variantsAvailable ? settings.AvoidVariants ? Math.Max(0, 1 - result.Variants.Count * 0.3) : 1 : null,
             variantsAvailable ? $"引物区域变异 {result.Variants.Count} 个；策略 {(settings.AvoidVariants ? "启用" : "关闭")}" : "未提供变异数据");
@@ -99,10 +109,11 @@ public static class CandidateQualityEngine
 
     public static void Refresh(PrimerCandidate c, TargetRun run, DesignParameters fallback, ReferenceWorkspace? reference)
     {
-        var p = run.UsedParameters ?? fallback;
-        var fingerprint = EvidenceFingerprint(c, run.Target, p, run.RegionSettings, reference);
+        var p = c.ManualEvaluation is null ? run.UsedParameters ?? fallback : c.Provenance!.Parameters;
+        var regions = c.ManualEvaluation is null ? run.RegionSettings : c.Provenance!.Regions;
+        var fingerprint = EvidenceFingerprint(c, run.Target, p, regions, reference);
         if (c.Assessment.EvidenceFingerprint == fingerprint) return;
-        try { Evaluate(c, run.Target, p, run.RegionSettings, TargetRegionEngine.Plan(run.Target, run.RegionSettings, reference), reference); }
+        try { Evaluate(c, run.Target, p, regions, TargetRegionEngine.Plan(run.Target, regions, reference), reference); }
         catch (Exception ex) when (ex is ArgumentException or InvalidDataException)
         {
             c.Assessment = new() { EvidenceFingerprint = fingerprint, Rejections = ["当前参考无法重新评估此候选，请核对参考并重新设计：" + ex.Message] };

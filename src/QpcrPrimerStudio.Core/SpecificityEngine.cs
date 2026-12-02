@@ -34,6 +34,14 @@ public sealed class SpecificityEngine(EnginePaths paths)
         DatabaseManifest db, SpecificitySettings settings, string workRoot, CancellationToken token)
     {
         settings.Validate();
+        if (candidate.Provenance?.Regions.PcrGoal is not null && settings.MaxProduct < candidate.ProductLength)
+            return new SpecificityReport
+            {
+                Kind = db.Kind, Database = db, Settings = settings,
+                Status = $"检查不完整：数据库产物上限 {settings.MaxProduct} bp 小于目标产物 {candidate.ProductLength} bp",
+                Evidence = $"请在“参考与特异性”将产物上限调至至少 {candidate.ProductLength} bp，再运行检查。",
+                QueryPairSha256 = CandidateEvidenceOwnership.QueryPairSha256(candidate.Forward.Sequence, candidate.Reverse.Sequence)
+            };
         // BLAST 2.14's Windows file APIs do not reliably accept Unicode absolute paths.
         // Execute inside the database volume and pass ASCII relative filenames throughout.
         var folder = Path.Combine(Path.GetDirectoryName(db.Prefix)!, "jobs", Guid.NewGuid().ToString("N"));
@@ -124,8 +132,14 @@ public sealed class SpecificityEngine(EnginePaths paths)
         }
         var expected = target.ExpectedSubjects.Count > 0 ? target.ExpectedSubjects : [target.Id];
         var products = PairSites(sites, expected, db.Kind, settings.MaxProduct);
+        var conventional = candidate.Provenance?.Regions.PcrGoal is not null;
         if (db.Kind == "基因组")
         {
+            // A FASTA record can itself represent the chromosome. Match the intended interval and primer orientation;
+            // other products on that same chromosome remain off-target.
+            if (conventional && target.ExonBlocks.Count == 0)
+                products = products.Select(p => p.SubjectId == target.Id && p.Start == candidate.Forward.Start &&
+                    p.End == candidate.Reverse.End && p.FirstPrimer == "F" && p.SecondPrimer == "R" ? p with { Expected = true } : p).ToList();
             var fExon = target.ExonBlocks.FirstOrDefault(e => e.Contains(candidate.Forward.Start) && e.Contains(candidate.Forward.End));
             var rExon = target.ExonBlocks.FirstOrDefault(e => e.Contains(candidate.Reverse.Start) && e.Contains(candidate.Reverse.End));
             if (fExon is not null && rExon is not null && fExon.SeqId == rExon.SeqId && fExon.Plus == rExon.Plus)
@@ -138,7 +152,9 @@ public sealed class SpecificityEngine(EnginePaths paths)
         var expectedFound = products.Any(p => p.Expected);
         var risks = products.Any(p => !p.Expected);
         var status = incomplete ? "搜索不完整，需复核" : risks ? "检出非靶向产物风险" :
-            db.Kind == "转录本" && !expectedFound ? "未检出预期产物，需核对数据库与 ID" : "所选范围内未检出非靶向产物";
+            db.Kind == "转录本" && !expectedFound ? "未检出预期产物，需核对数据库与 ID" :
+            conventional && db.Kind == "基因组" && target.ExonBlocks.Count == 0 && !expectedFound ?
+                "未检出预期产物，需核对数据库、模板 ID 与结合坐标" : "所选范围内未检出非靶向产物";
         if (db.Kind == "基因组" && target.ReferenceGenomeSha256.Length > 0 && db.SourceSha256 != target.ReferenceGenomeSha256)
             status = "数据库与参考基因组不匹配，需复核；" + status;
         return new SpecificityReport

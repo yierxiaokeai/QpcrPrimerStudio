@@ -44,7 +44,9 @@ public sealed class WizardGeneRow
                 Forward = decision.Forward.Sequence, Reverse = decision.Reverse.Sequence,
                 ForwardEvidence = Evidence(decision.Forward), ReverseEvidence = Evidence(decision.Reverse),
                 ForwardStructure = Structure(decision.Forward), ReverseStructure = Structure(decision.Reverse),
-                BindingNote = "与模板完全匹配 · " + g.TranscriptBinding };
+                BindingNote = run.RegionSettings.PcrGoal is { } goal ? goal.PositionLabel(run.Target.Sequence.Length) +
+                    " · 与模板完全匹配 · " + (c.Specificity.Count == 0 ? "数据库特异性未检查" : c.SpecificitySummary) :
+                    "与模板完全匹配 · " + g.TranscriptBinding };
         }).ToList();
     }
 

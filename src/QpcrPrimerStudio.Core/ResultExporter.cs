@@ -134,7 +134,8 @@ public static partial class ResultExporter
         c.SpecificitySummary, c.JunctionEvidence, c.Notes, run.EngineSha256, c.Amplicon, c.Assessment.Score, c.Assessment.EvidenceCoverage)
         {
             CandidateId = c.Id, Gene = run.Target.GeneId, TemplateSha256 = run.Target.Sha256,
-            Accepted = c.Assessment.Accepted,
+            Accepted = c.Assessment.Accepted, Purpose = run.RegionSettings.PcrGoal?.Label ?? "RT-qPCR",
+            RequestedRegion = run.RegionSettings.PcrGoal?.PositionLabel(run.Target.Sequence.Length) ?? "",
             Rejections = string.Join("；", c.Assessment.Rejections),
             Warnings = string.Join("；", c.Assessment.Warnings)
         };
@@ -148,6 +149,8 @@ public static partial class ResultExporter
         public string CandidateId { get; init; } = "";
         public string TemplateSha256 { get; init; } = "";
         public bool Accepted { get; init; }
+        public string Purpose { get; init; } = "";
+        public string RequestedRegion { get; init; } = "";
         public string Rejections { get; init; } = "";
         public string Warnings { get; init; } = "";
     }

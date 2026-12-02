@@ -8,10 +8,11 @@ public sealed record HairpinScreenSettings(double AnnealingC = 60, double Termin
 {
     public void Validate()
     {
-        if (!double.IsFinite(AnnealingC) || AnnealingC is < 20 or > 90 ||
-            !double.IsFinite(TerminalMarginC) || TerminalMarginC is < 0 or > 20 ||
+        if (!double.IsFinite(AnnealingC) || AnnealingC is < 20 or > 90)
+            throw new ArgumentException("计划退火温度 Ta 须为 20–90 °C。");
+        if (!double.IsFinite(TerminalMarginC) || TerminalMarginC is < 0 or > 20 ||
             !double.IsFinite(TerminalDeltaGKcal) || TerminalDeltaGKcal is < -20 or > 0)
-            throw new ArgumentException("退火温度须为 20–90 °C；3′温差须为 0–20 °C；ΔG 阈值须为 −20 至 0 kcal/mol。");
+            throw new ArgumentException("3′温差须为 0–20 °C；ΔG 阈值须为 −20 至 0 kcal/mol。");
     }
 }
 public sealed record HairpinConditions(double MonovalentMm, double MagnesiumMm, double DntpMm, double PrimerNm)

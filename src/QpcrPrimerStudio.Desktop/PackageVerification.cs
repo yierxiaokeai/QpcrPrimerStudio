@@ -94,7 +94,9 @@ internal static class PackageVerification
         app.MainWindow = window;
         window.Show();
         await app.Dispatcher.InvokeAsync(() => window.UpdateLayout());
-        if (window.Icon is null || window.ActualWidth <= 0) throw new InvalidOperationException("Window or icon did not load.");
+        if (window.Icon is null || window.ActualWidth <= 0 || window.Title != "PrimerStudio" ||
+            typeof(MainWindow).Assembly.GetName().Name != "PrimerStudio")
+            throw new InvalidOperationException("The PrimerStudio window, product identity or icon did not load.");
         app.ShutdownMode = ShutdownMode.OnExplicitShutdown;
         if (window.FindName("OpenWizardButton") is not System.Windows.Controls.Button { IsVisible: true, IsEnabled: true })
             throw new InvalidOperationException("The wizard launcher is unavailable in the packaged workbench.");
@@ -110,6 +112,9 @@ internal static class PackageVerification
         var backupClose = WindowFrameVerification.CheckDialogClose(new BackupWindow(vm.ProjectPath));
         var frame = WindowFrameVerification.Check(window);
         foreach (var topic in HelpWindow.Topics) MarkdownHelp.Render(MarkdownHelp.Load(topic.Id));
+        var guide = MarkdownHelp.Load("quickstart");
+        if (new[] { "计划退火温度", "基因鉴定 PCR", "基因克隆 PCR" }.Any(term => !guide.Contains(term, StringComparison.Ordinal)))
+            throw new InvalidOperationException("The bundled quickstart is missing the new temperature or PCR purpose instructions.");
         await File.WriteAllTextAsync(reportPath, JsonSerializer.Serialize(new
         {
             Success = true, BaseDirectory = AppContext.BaseDirectory, Candidates = run.Candidates.Count,
@@ -134,12 +139,14 @@ internal static class PackageVerification
         session.AddPaste("", $">{ids[0]}\n{sequence}\n>{ids[1]}\n{sequence}\n");
         if (!session.Review().Select(r => r.Id).SequenceEqual(ids) || workspace.Targets.Count != oldTargets || workspace.Runs.Count != oldRuns)
             throw new InvalidOperationException("Reviewing the packaged wizard changed the project or design scope.");
-        await session.StartAsync();
+        const double ta = 62.5;
+        await session.StartAsync(ta);
         if (!session.Results.Select(r => r.Target.Id).SequenceEqual(ids) || session.Results.Any(r => r.AcceptedCount == 0) ||
             workspace.Targets.Count != oldTargets + 2 || workspace.Runs.Count != oldRuns + 2)
             throw new InvalidOperationException($"The packaged wizard did not design the selected batch: {workspace.Status}");
         var plan = await workspace.PrepareWizardExportAsync(session.Results) ?? throw new InvalidOperationException(workspace.Status);
-        if (!plan.Report.Genes.Select(g => g.Gene).Order().SequenceEqual(ids) || plan.Choices.Count != 2)
+        if (!plan.Report.Genes.Select(g => g.Gene).Order().SequenceEqual(ids) || plan.Choices.Count != 2 ||
+            plan.Report.Settings.AnnealingC != ta || workspace.Snapshot().HairpinSettings.AnnealingC != ta)
             throw new InvalidOperationException("The packaged wizard export did not isolate the two selected genes.");
         var shown = WizardGeneRow.From(plan);
         if (shown.Count != ids.Length || shown.Any(row => !row.Recommended || row.ForwardEvidence.Length == 0 ||
@@ -154,6 +161,6 @@ internal static class PackageVerification
             while (csv.Read()) exportedIds.Add(csv.GetField("Target")!);
         if (files.Count != 2 || !exportedIds.Order().SequenceEqual(ids) || !File.Exists(files[1]))
             throw new InvalidOperationException("The packaged wizard did not export both primer pairs and the audit table.");
-        return new { Targets = session.Results.Count, Pairs = plan.Choices.Count, Files = files.Count, DisplayedGenes = shown.Count };
+        return new { Targets = session.Results.Count, Pairs = plan.Choices.Count, Files = files.Count, DisplayedGenes = shown.Count, PlannedTa = ta };
     }
 }

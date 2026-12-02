@@ -16,7 +16,8 @@ public static class CandidateEvidenceOwnership
         {
             try
             {
-                var required = TargetRegionEngine.Plan(current, run.RegionSettings, reference).RequiredTranscripts;
+                var regions = candidate.ManualEvaluation is null ? run.RegionSettings : candidate.Provenance!.Regions;
+                var required = TargetRegionEngine.Plan(current, regions, reference).RequiredTranscripts;
                 currentExpected = required.Count > 0 ? required : [current.Id];
             }
             catch (Exception ex) when (ex is ArgumentException or InvalidDataException)

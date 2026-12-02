@@ -7,7 +7,7 @@ public sealed record AmpliconQuality(double Gc, double MinWindowGc, double MaxWi
     int LongestHomopolymer, List<SequenceRegion> LowComplexity, string SecondaryStructureStatus);
 public sealed record GdnaAssessment(string Level, string Evidence, long? GenomicProduct, long? IntronicBases)
 {
-    public string Display => Level switch { "A" => "★★★★★ Junction", "B" => "★★★★☆ Large intron", "C" => "★★☆☆☆ Limited discrimination", _ => "Unknown" };
+    public string Display => Level switch { "A" => "★★★★★ Junction", "B" => "★★★★☆ Large intron", "C" => "★★☆☆☆ Limited discrimination", "N/A" => "不适用", _ => "Unknown" };
 }
 public sealed class CandidateAssessment
 {

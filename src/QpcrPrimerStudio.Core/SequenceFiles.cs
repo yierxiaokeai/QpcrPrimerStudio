@@ -20,6 +20,14 @@ public static class SequenceFiles
         using var stream = new MemoryStream(System.Text.Encoding.UTF8.GetBytes(text.Trim()));
         return ReadTargets(new FastAParser(), stream, "粘贴 FASTA");
     }
+    public static string OrientFastaText(string text, SequenceOrientation orientation)
+    {
+        using var stream = new MemoryStream(System.Text.Encoding.UTF8.GetBytes(text.Trim()));
+        var records = new FastAParser().Parse(stream).Select(s =>
+            $">{s.ID}\n{SequenceTools.Orient(new string(s.Select(b => (char)b).ToArray()), orientation)}").ToList();
+        if (records.Count == 0) throw new InvalidDataException("FASTA 中没有序列。");
+        return string.Join("\n", records);
+    }
     private static List<SequenceTarget> ReadTargets(ISequenceParser parser, Stream stream, string source)
     {
         var targets = parser.Parse(stream).Select(s => new SequenceTarget

@@ -51,10 +51,11 @@ public partial class MainViewModel
             editTemplateHash = draft?.EditTemplateSha256;
             editParent = draft?.ParentCandidateId is { } id ? Runs.Where(r => r.Target.Id == draft.SelectedTargetId && r.Target.Sha256 == draft.EditTemplateSha256)
                 .SelectMany(r => r.Candidates).FirstOrDefault(c => c.Id == id) : null;
+            RefreshDraftMetrics();
             primerDraftModified = draft?.PrimerDraftModified ?? false;
             InputTabIndex = draft?.InputTabIndex == 1 ? 1 : 0;
             lastSearchKind = Enum.TryParse<PrimerSearchKind>(draft?.SearchKind, out var kind) && Enum.IsDefined(kind) ? kind : PrimerSearchKind.Pairs;
-            EditSummary = editParent is null ? "手工引物草稿已载入；Analyze 计算自身属性，Apply 核对模板并保存结果。" :
+            EditSummary = editParent is null ? PrimerEditorHint :
                 $"已恢复 {editParent.TargetId} #{editParent.Rank} 的手工草稿 · 原候选修订 {editParent.Revision}。";
         }
         finally { loadingPrimerDraft = false; }
@@ -100,6 +101,6 @@ public partial class MainViewModel
     private void RequirePrimerDraftPreserved(string forward, string reverse)
     {
         if (primerDraftModified && (ManualForward.Length > 0 || ManualReverse.Length > 0) && (ManualForward != forward || ManualReverse != reverse))
-            throw new InvalidOperationException("当前手工引物有未应用的修改，请先应用重算，或清空手工输入后载入；手工草稿已保留。");
+            throw new InvalidOperationException("当前手工引物有未应用的修改。请先加入候选表，或清空编辑框再载入其他引物。");
     }
 }

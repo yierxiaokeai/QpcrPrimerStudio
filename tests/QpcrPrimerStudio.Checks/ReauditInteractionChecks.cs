@@ -92,7 +92,7 @@ internal static class ReauditInteractionChecks
         Check(!evaluation.IsCompleted && vm.IsBusy,"A real Primer3 evaluation is in flight before a newer manual input is entered");
         vm.ManualForward="new raw F entered during real evaluation";
         await evaluation;
-        Check(vm.Runs.Count==2 && vm.SelectedRun?.Candidates.Count>0 && vm.ManualForward=="new raw F entered during real evaluation" && vm.Snapshot().EditorDraft?.PrimerDraftModified==true,
+        Check(vm.Runs.Count==1 && vm.SelectedCandidate?.Origin==CandidateOrigin.Edited && vm.ManualForward=="new raw F entered during real evaluation" && vm.Snapshot().EditorDraft?.PrimerDraftModified==true,
             "Finishing actual Primer3 evaluation consumes only its starting inputs and preserves protection for later edits");
         vm.LoadManualCommand.Execute(null);
         Check(vm.ManualForward=="new raw F entered during real evaluation" && vm.Status.Contains("未应用"),

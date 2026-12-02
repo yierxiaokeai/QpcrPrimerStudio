@@ -43,7 +43,7 @@ public partial class MainViewModel : ObservableObject
     [ObservableProperty] private string candidateNotes = "";
     [ObservableProperty] private string logText = "";
     [ObservableProperty] private string projectPath = "尚未保存";
-    [ObservableProperty] private string status = "准备就绪 · SYBR Green RT-qPCR";
+    [ObservableProperty] private string status = "准备就绪";
     [ObservableProperty] private bool isBusy;
     [ObservableProperty] private double progress;
     [ObservableProperty, NotifyPropertyChangedFor(nameof(OrdinaryExportLabel))] private bool selectedOnly = true;
@@ -91,6 +91,8 @@ public partial class MainViewModel : ObservableObject
         Directory.CreateDirectory(storageRoot);
         paths = EnginePaths.FromFolder(engineFolder ?? Path.Combine(AppContext.BaseDirectory, "tools"));
         library = new PrimerLibrary(Path.Combine(storageRoot, "primer-library.sqlite"));
+        PurposeInput.Edited += () => { if (!loading) dirty = true; OnPropertyChanged(nameof(PcrGoal)); };
+        WatchEditorConditions();
         PropertyChanged += (_, e) =>
         {
             if (loading || e.PropertyName is null) return;
@@ -129,10 +131,10 @@ public partial class MainViewModel : ObservableObject
         SynchronizeTargetWithRun(value);
         Candidates.Clear(); foreach (var candidate in value.Candidates) Candidates.Add(candidate);
         DisplayTarget = value.Target;
+        LogText = value.Message + "\n\n完整输入：\n" + value.RawInput;
         SelectedCandidate = Candidates.FirstOrDefault();
         InputExpanded = Candidates.Count == 0;
         ResultsTabIndex = 0;
-        LogText = value.Message + "\n\n完整输入：\n" + value.RawInput;
         RefreshHairpinView(true);
         RefreshResultContext();
     }
@@ -151,7 +153,13 @@ public partial class MainViewModel : ObservableObject
             value.Forward.HairpinStructure + "\n" + value.Reverse.HairpinStructure + "\n" + value.PairStructure;
         EvidenceText = value.JunctionEvidence + "\n\n" + string.Join("\n\n", value.Specificity.Select(FormatEvidence));
         var run = Runs.FirstOrDefault(r => r.Candidates.Contains(value));
-        if (run is not null) DisplayTarget = run.Target;
+        if (run is not null)
+        {
+            DisplayTarget = run.Target;
+            LogText = value.ManualEvaluation is { } entry
+                ? $"{value.OriginLabel} #{value.Rank}\n{entry.Message}\n\n完整输入：\n{entry.RawInput}\n\n完整输出：\n{entry.RawOutput}"
+                : run.Message + "\n\n完整输入：\n" + run.RawInput;
+        }
         if (DisplayTarget is not null)
         {
             var f = value.Forward; var r = value.Reverse;
@@ -191,7 +199,8 @@ public partial class MainViewModel : ObservableObject
         ExcludedText = string.Join(";", parameters.ExcludedRegions.Select(r => $"{r.Start},{r.Length}"));
     }
     public ProjectDocument Snapshot() => new() { Targets = Targets.ToList(), Runs = Runs.ToList(), Parameters = ReadParameters(), Experiments = experiments.ToList(),
-        Reference = reference, RegionSettings = ReadRegionSettings(), Assays = assays.ToList(), Databases = databases.Values.ToList(), AutoSpecificity = AutoSpecificity,
+        Reference = reference, RegionSettings = ReadRegionSettings(PurposeInput.LastValidGoal), PurposeDraft = PurposeInput.PendingDraft(),
+        Assays = assays.ToList(), Databases = databases.Values.ToList(), AutoSpecificity = AutoSpecificity,
         SpecificityInputs = new(MaxMismatches, MaxThreePrimeMismatches, SpecificityMaxProduct, MaxSubjects),
         SinglePrimerSearches = SinglePrimerSearches.ToList(), OligoInspections = OligoInspections.ToList(), HairpinSettings = HairpinSettings,
         EditorDraft = CurrentEditorDraft(), TargetDrafts = SnapshotTargetDrafts(), UnassignedDraft = SnapshotUnassignedDraft(), ParameterRecommendations = parameterRecommendations.ToList(),
@@ -211,7 +220,7 @@ public partial class MainViewModel : ObservableObject
         editParent = null; editTemplateHash = null;
         lastSearchKind = PrimerSearchKind.Pairs;
         ManualForward = ""; ManualReverse = "";
-        EditSummary = "两条序列均按 5′→3′ 输入；重算会保留原候选。";
+        EditSummary = PrimerEditorHint;
         InputTabIndex = 0; ResultsTabIndex = 0; InputExpanded = true;
         Targets.Clear(); Runs.Clear(); Candidates.Clear();
         foreach (var target in project.Targets) Targets.Add(target);
@@ -225,7 +234,7 @@ public partial class MainViewModel : ObservableObject
         smartExportReports = project.SmartExportReports.ToList();
         UseSharedSearchParameters = project.UseSharedSearchParameters;
         SelectedOnly = true;
-        LoadParameters(project.Parameters); LoadRegions(project.RegionSettings); HairpinSettings = project.HairpinSettings;
+        LoadParameters(project.Parameters); LoadRegions(project.RegionSettings, project.PurposeDraft); HairpinSettings = project.HairpinSettings;
         reference = project.Reference; assays = project.Assays.ToList(); databases.Clear(); foreach (var db in project.Databases) databases[db.Kind] = db;
         AutoSpecificity = project.AutoSpecificity; RefreshReference(); UpdateDatabaseSummary();
         (MaxMismatches, MaxThreePrimeMismatches, SpecificityMaxProduct, MaxSubjects) = project.SpecificityInputs;
@@ -303,13 +312,15 @@ public partial class MainViewModel : ObservableObject
         if (Targets.Count == 0) throw new InvalidOperationException("请先导入或填写模板序列。");
         await DesignTargetsAsync(Targets.ToList(), ReadParameters(), token);
     });
-    public async Task DesignTargetsAsync(List<SequenceTarget> targets, DesignParameters parameters, CancellationToken token)
+    public async Task DesignTargetsAsync(List<SequenceTarget> targets, DesignParameters parameters, CancellationToken token,
+        IReadOnlyDictionary<string, PcrDesignGoal?>? retryGoals = null)
     {
         var engine = new Primer3Engine(paths.Primer3);
         var specificity = AutoCheckSettings();
         var commonRegions = ReadRegionSettings();
         var jobReference = reference;
-        var jobInputs = targets.Select(t => RegionsForTarget(commonRegions, t)).ToList();
+        var jobInputs = targets.Select(t => RegionsForTarget(commonRegions, t) with
+        { PcrGoal = retryGoals is null ? commonRegions.PcrGoal : retryGoals[t.Id] }).ToList();
         var firstRun = Runs.Count;
         for (var i = 0; i < targets.Count; i++)
         {
@@ -326,14 +337,14 @@ public partial class MainViewModel : ObservableObject
             }
             catch (OperationCanceledException)
             {
-                run ??= new TargetRun { Target = target };
+                run ??= new TargetRun { Target = target, RegionSettings = jobInputs[i] };
                 run.State = "取消"; run.Message += started ? "\n用户取消，已生成候选与已完成检查保留。" : "用户取消，尚未开始此靶标。";
                 Runs.Add(run); SelectedRun = run; dirty = true;
-                foreach (var remaining in targets.Skip(i + 1))
-                    Runs.Add(new TargetRun { Target = remaining, State = "取消", Message = "用户取消，尚未开始此靶标。" });
+                for (var j = i + 1; j < targets.Count; j++)
+                    Runs.Add(new TargetRun { Target = targets[j], RegionSettings = jobInputs[j], State = "取消", Message = "用户取消，尚未开始此靶标。" });
                 throw;
             }
-            catch (Exception ex) { run ??= new TargetRun { Target = target }; run.State = "失败"; run.Message += "\n" + ex.Message; }
+            catch (Exception ex) { run ??= new TargetRun { Target = target, RegionSettings = jobInputs[i] }; run.State = "失败"; run.Message += "\n" + ex.Message; }
             Runs.Add(run); SelectedRun = run; dirty = true; Progress = (i + 1) * 100d / targets.Count;
         }
         var completed = Runs.Skip(firstRun).Count(r => r.State == "完成" && r.AcceptedCount > 0);
@@ -342,13 +353,21 @@ public partial class MainViewModel : ObservableObject
     }
     [RelayCommand(CanExecute = nameof(CanWork))] private async Task AnalyzeManualAsync() => await Busy(async token =>
     {
+        InvalidateEditorAnalysis();
+        var version = editorVersion;
         var parameters = ReadParameters();
-        var inspection = await new Primer3Engine(paths.Primer3).InspectOligosAsync(ManualForward, ManualReverse, parameters, token);
+        var engine = new Primer3Engine(paths.Primer3);
+        var inspection = await engine.InspectOligosAsync(ManualForward, ManualReverse, parameters, token);
         var structure = await new Thermodynamics(Path.Combine(Path.GetDirectoryName(paths.Primer3)!, "ntthal.exe"))
             .AnalyzeAsync(inspection.Forward, inspection.Reverse, parameters, token);
         inspection = inspection with { Report = inspection.Report + "\n\n" + structure };
-        OligoInspections.Add(inspection); SelectedOligoInspection = inspection; SetEditorAnalysis(inspection); ResultsTabIndex = 4; dirty = true;
-        Status = "序列与结构分析完成；模板结合位点和产物需另行重算检查。";
+        OligoInspections.Add(inspection); dirty = true;
+        if (version != editorVersion) { Status = "输入已变化，之前的结构分析已留在记录中。"; return; }
+        var score = await ScorePrimerDraftAsync(engine, inspection, token);
+        if (version != editorVersion) { Status = "输入已变化，请分析当前引物。"; return; }
+        SelectedOligoInspection = inspection; SetEditorAnalysis(inspection, score);
+        DraftScoreText = score; ResultsTabIndex = 4;
+        Status = "草稿分析完成，候选表未改动。";
     });
     [RelayCommand(CanExecute = nameof(CanWork))] private async Task AnalyzeSelectedAsync() => await Busy(async token =>
     { var c = EditableCandidate(RequiredCandidate());
@@ -420,7 +439,7 @@ public partial class MainViewModel : ObservableObject
     [RelayCommand(CanExecute = nameof(CanWork))] private async Task SaveProjectAsync() => await Busy(async token =>
     {
         await FlushSelectionSavesAsync();
-        var dialog = new SaveFileDialog { Filter = "qPCR 项目|*.qpcrproject", FileName = ProjectPath == "尚未保存" ? "qPCR-project.qpcrproject" : Path.GetFileName(ProjectPath) };
+        var dialog = new SaveFileDialog { Filter = "PrimerStudio 工程|*.qpcrproject", FileName = ProjectPath == "尚未保存" ? "PrimerStudio.qpcrproject" : Path.GetFileName(ProjectPath) };
         if (dialog.ShowDialog() != true) return;
         var snapshotBytes = System.Text.Json.JsonSerializer.SerializeToUtf8Bytes(Snapshot(), ProjectStore.JsonOptions);
         var snapshot = System.Text.Json.JsonSerializer.Deserialize<ProjectDocument>(snapshotBytes, ProjectStore.JsonOptions)!;
@@ -434,7 +453,7 @@ public partial class MainViewModel : ObservableObject
     {
         await FlushSelectionSavesAsync();
         if (!ConfirmDiscard()) return;
-        var dialog = new OpenFileDialog { Filter = "qPCR 项目|*.qpcrproject" };
+        var dialog = new OpenFileDialog { Filter = "PrimerStudio 工程|*.qpcrproject" };
         if (dialog.ShowDialog() != true) return;
         await Busy(async token => { var project = await ProjectStore.LoadAsync(dialog.FileName, token); Restore(project); ProjectPath = dialog.FileName; Status = "项目已打开。"; });
     }
@@ -445,7 +464,7 @@ public partial class MainViewModel : ObservableObject
         if (scope.EmptyReason is { } reason) { Status = reason; return; }
         var summary = $"{scope.Targets} 个靶标，{scope.Pairs} 对引物";
         var dialog = new SaveFileDialog { Title = $"{(SelectedOnly ? "导出勾选项" : "导出全部保留项")} · {summary}",
-            Filter = "Excel 工作簿|*.xlsx|CSV 表格|*.csv", FileName = "qPCR-primers.xlsx" };
+            Filter = "Excel 工作簿|*.xlsx|CSV 表格|*.csv", FileName = "引物.xlsx" };
         if (dialog.ShowDialog() != true) return;
         if (Path.GetExtension(dialog.FileName).ToLowerInvariant() is not (".xlsx" or ".csv")) throw new ArgumentException("请将引物保存为 .xlsx 或 .csv 文件。");
         ResultExporter.Export(dialog.FileName, Snapshot(), SelectedOnly); Status = $"已导出 {summary}：{dialog.FileName}";
@@ -460,6 +479,7 @@ public partial class MainViewModel : ObservableObject
         var keys = new[] { "CanvasBrush", "CardBrush", "InkBrush", "MutedBrush", "LineBrush" };
         for (var i = 0; i < keys.Length; i++) Application.Current.Resources[keys[i]] = new SolidColorBrush((Color)ColorConverter.ConvertFromString(colors[i]));
         Application.Current.Resources["ShellBrush"] = new SolidColorBrush((Color)ColorConverter.ConvertFromString(dark ? "#70101B28" : "#70F4F7FB"));
+        Application.Current.Resources["CandidateSelectionBrush"] = new SolidColorBrush((Color)ColorConverter.ConvertFromString(dark ? "#284850" : "#DCEFF2"));
         foreach (var window in Application.Current.Windows.OfType<MainWindow>()) window.Presentation.UpdateTheme(dark);
     }
     public bool ConfirmDiscard()

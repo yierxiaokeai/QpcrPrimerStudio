@@ -8,7 +8,7 @@ public sealed class HelpWindow : Window
     public static readonly (string Id, string Title)[] Topics = [("quickstart", "快速开始"), ("parameters", "设计参数"), ("results", "结果与实验记录"), ("references", "参考与特异性")];
     public HelpWindow()
     {
-        Title = "qPCR Primer Studio · 使用帮助"; Width = 1000; Height = 760; MinWidth = 720; MinHeight = 500;
+        Title = "PrimerStudio · 使用帮助"; Width = 1000; Height = 760; MinWidth = 720; MinHeight = 500;
         WindowStartupLocation = WindowStartupLocation.CenterOwner; SetResourceReference(BackgroundProperty, "CanvasBrush");
         var root = new Grid { Margin = new Thickness(16) };
         root.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(190) }); root.ColumnDefinitions.Add(new ColumnDefinition());

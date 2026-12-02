@@ -21,6 +21,7 @@ function Assert-PackageDestination {
         throw 'The package archive cannot be a publication destination.'
     }
     if ((Test-Path -LiteralPath $output) -and (Get-ChildItem -LiteralPath $output -Force | Select-Object -First 1) -and
+        !(Test-Path -LiteralPath (Join-Path $output 'PrimerStudio.exe') -PathType Leaf) -and
         !(Test-Path -LiteralPath (Join-Path $output 'QpcrPrimerStudio.exe') -PathType Leaf) -and
         !(Test-Path -LiteralPath (Join-Path $output 'build-manifest.json') -PathType Leaf)) {
         throw "Refusing to replace a non-package directory: $output"
@@ -71,4 +72,4 @@ try {
     }
     throw "Package switch failed: $failure. Candidate retained: $stage"
 }
-Write-Output "Ready: $(Join-Path $output 'QpcrPrimerStudio.exe')"
+Write-Output "Ready: $(Join-Path $output 'PrimerStudio.exe')"

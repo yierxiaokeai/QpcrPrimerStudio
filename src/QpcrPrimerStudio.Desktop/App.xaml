@@ -13,10 +13,19 @@
    <SolidColorBrush x:Key="MutedBrush" Color="#5F7185" />
    <SolidColorBrush x:Key="LineBrush" Color="#DCE4EE" />
    <SolidColorBrush x:Key="AccentBrush" Color="#007D86" />
+   <SolidColorBrush x:Key="CandidateSelectionBrush" Color="#DCEFF2" />
    <Style TargetType="Window"><Setter Property="FontFamily" Value="Segoe UI, Microsoft YaHei UI" /><Setter Property="FontSize" Value="13" /><Setter Property="Foreground" Value="{DynamicResource InkBrush}" /></Style>
    <Style x:Key="Card" TargetType="Border"><Setter Property="Background" Value="{DynamicResource CardBrush}" /><Setter Property="BorderBrush" Value="{DynamicResource LineBrush}" /><Setter Property="BorderThickness" Value="1" /><Setter Property="CornerRadius" Value="8" /><Setter Property="Padding" Value="8" /></Style>
    <Style TargetType="Button" BasedOn="{StaticResource DefaultButtonStyle}"><Setter Property="Padding" Value="10,4" /><Setter Property="Margin" Value="0,0,6,2" /><Setter Property="MinHeight" Value="28" /></Style>
-   <Style x:Key="Primary" TargetType="Button" BasedOn="{StaticResource {x:Type Button}}"><Setter Property="Background" Value="{DynamicResource AccentBrush}" /><Setter Property="Foreground" Value="White" /><Setter Property="FontWeight" Value="SemiBold" /></Style>
+   <Style x:Key="Primary" TargetType="Button" BasedOn="{StaticResource {x:Type Button}}">
+    <Style.Resources>
+     <SolidColorBrush x:Key="ButtonBackgroundPointerOver" Color="#006973" />
+     <SolidColorBrush x:Key="ButtonForegroundPointerOver" Color="White" />
+     <SolidColorBrush x:Key="ButtonBackgroundPressed" Color="#00545B" />
+     <SolidColorBrush x:Key="ButtonForegroundPressed" Color="White" />
+    </Style.Resources>
+    <Setter Property="Background" Value="{DynamicResource AccentBrush}" /><Setter Property="Foreground" Value="White" /><Setter Property="FontWeight" Value="SemiBold" />
+   </Style>
    <Style x:Key="CaptionButton" TargetType="Button">
     <Setter Property="FocusVisualStyle" Value="{x:Null}" />
     <Setter Property="Width" Value="46" /><Setter Property="Height" Value="36" /><Setter Property="Margin" Value="0" /><Setter Property="Padding" Value="0" /><Setter Property="Foreground" Value="{DynamicResource InkBrush}" /><Setter Property="Background" Value="Transparent" />

@@ -6,7 +6,7 @@
   <Grid><Grid.RowDefinitions><RowDefinition Height="Auto" /><RowDefinition Height="*" /><RowDefinition Height="Auto" /></Grid.RowDefinitions>
    <Grid Margin="0,0,0,12"><Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions><TextBlock Text="高风险发卡筛选条件" FontSize="20" FontWeight="SemiBold" VerticalAlignment="Center" /><Button x:Name="CloseDialogButton" Grid.Column="1" Content="关闭" IsCancel="True" shell:WindowChrome.IsHitTestVisibleInChrome="True" /></Grid>
    <ScrollViewer Grid.Row="1" Style="{StaticResource ReservedScrollViewer}" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled"><StackPanel Margin="0,0,8,0">
-    <TextBlock Text="实际 PCR 退火温度（°C）" /><TextBox x:Name="AnnealingInput" Margin="0,4,0,12" />
+    <TextBlock Text="计划退火温度 Ta（用于发卡筛选，°C）" /><TextBox x:Name="AnnealingInput" AutomationProperties.Name="计划退火温度 Ta" Margin="0,4,0,12" />
     <TextBlock Text="发卡结构 Tm 达到或高于退火温度时排除该引物对。" TextWrapping="Wrap" />
     <CheckBox x:Name="CheckTerminalInput" Content="同时筛选稳定的 3′端发卡" Margin="0,12,0,6" />
     <TextBlock Text="3′末端碱基参与配对，且发卡 Tm 位于退火温度下方的安全温差窗口、ΔG 低于所设阈值时排除。" TextWrapping="Wrap" Style="{StaticResource Caption}" />

@@ -62,9 +62,27 @@ internal static class TutorialWorkflowChecks
         await vm.SelectTemplatePrimerAsync(false, 0, 20);
         Check(vm.ManualForward == previous && vm.Status.Contains("请选择"), "Invalid direct selection leaves editor sequences intact");
         vm.ManualForward = previous[1..];
-        Check(vm.EditorAnalysisText == "" && vm.EditSummary.Contains("Analyze"), "Editing clears current analysis until recalculated");
+        Check(vm.EditorAnalysisText == "" && vm.DraftScoreText == "" && vm.EditSummary.Contains("分析草稿"), "Editing clears current analysis until recalculated");
         await vm.AnalyzeManualCommand.ExecuteAsync(null);
         Check(vm.EditorAnalysisText.Contains(previous[1..]), "Analyze refreshes editor output for the current sequence");
+        Check(vm.DraftScoreText.Contains("草稿评分") && vm.DraftScoreText.Contains("未查数据库") && vm.Runs.Count == 0,
+            "Preview scores the current pair against its template without recording a design or claiming a specificity check");
+        vm.PcrGoal = new(PcrPurpose.Identification, 20, 40, 80, 200);
+        Check(vm.DraftScoreText == "" && vm.EditorAnalysisText == "", "Changing the PCR purpose and interval clears the previous pair score");
+        vm.PcrGoal = null;
+        var pending = vm.AnalyzeManualCommand.ExecuteAsync(null);
+        vm.ManualForward = previous;
+        await pending;
+        Check(vm.DraftScoreText == "" && vm.EditorAnalysisText == "", "An edit during thermal analysis prevents the old result from replacing the new draft");
+        await vm.AnalyzeManualCommand.ExecuteAsync(null);
+        vm.PrimerNm = "200";
+        Check(vm.DraftScoreText == "" && !vm.ForwardDraftMetrics.Contains("Tm"), "A reaction-condition edit invalidates the displayed temperatures and score");
+        vm.ManualForward = "ACGT".Select(b => b + previous[1..]).First(s => !target.Sequence.Contains(s, StringComparison.Ordinal));
+        await vm.AnalyzeManualCommand.ExecuteAsync(null);
+        Check(vm.ForwardDraftMetrics.Contains("Tm") && vm.DraftScoreText.Contains("未评分") && !vm.DraftScoreText.Contains("/ 100"),
+            "A mismatched oligo keeps its own thermal metrics without inheriting a template score");
+        vm.ManualForward = "GC"; Check(vm.ForwardDraftMetrics.Contains("2 nt") && vm.ForwardDraftMetrics.Contains("100.0%") &&
+            vm.ForwardDraftMetrics.Contains("15–36") && vm.DraftScoreText == "", "A partially typed short primer has live composition but no stale thermal result");
         return count;
     }
 }

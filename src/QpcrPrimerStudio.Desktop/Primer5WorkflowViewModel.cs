@@ -11,11 +11,13 @@ public partial class MainViewModel
     private async Task ConfigureCompatibleSearchAsync()
     {
         lastSearchKind = string.IsNullOrWhiteSpace(ManualForward) ? PrimerSearchKind.CompatibleWithAntisense : PrimerSearchKind.CompatibleWithSense;
+        if (PurposeInput.UsesCoordinates) { await SearchCompatibleAsync(lastSearchKind == PrimerSearchKind.CompatibleWithSense); return; }
         await ConfigureSearchAsync();
     }
     [RelayCommand(CanExecute = nameof(CanWork))]
     private async Task ConfigureSearchAsync()
     {
+        if (PurposeInput.UsesCoordinates) { lastSearchKind = PrimerSearchKind.Pairs; await DesignCurrentAsync(); return; }
         try
         {
             var sequence = NormalizeTemplate();

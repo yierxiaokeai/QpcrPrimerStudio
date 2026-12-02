@@ -4,7 +4,10 @@ public sealed record OligoInspection(string Forward, string Reverse, DesignParam
     DateTimeOffset AnalyzedAt, string EngineSha256, string RawInput, string RawOutput, string Report)
 {
     public string Summary => $"{AnalyzedAt:MM-dd HH:mm} · F {Forward.Length} / R {Reverse.Length} nt";
+    [System.Text.Json.Serialization.JsonIgnore] public OligoTemperatures? ForwardTemperatures { get; init; }
+    [System.Text.Json.Serialization.JsonIgnore] public OligoTemperatures? ReverseTemperatures { get; init; }
 }
+public sealed record OligoTemperatures(double Tm, double HairpinTm);
 
 public sealed partial class Primer3Engine
 {
@@ -39,7 +42,11 @@ public sealed partial class Primer3Engine
             lines.Add(FormattableString.Invariant($"自二聚体 ANY {Number(data, prefix + "_SELF_ANY_TH"):F2} °C；3′ END {Number(data, prefix + "_SELF_END_TH"):F2} °C"));
             if (data.TryGetValue(prefix + "_PROBLEMS", out var problems)) lines.Add("条件警告：" + problems);
         }
+        OligoTemperatures Temperatures(string prefix) => new(Number(data, prefix + "_TM"), Number(data, prefix + "_HAIRPIN_TH"));
         return new(forward, reverse, parameters, DateTimeOffset.Now, Hashing.File(executable), input, process.Output,
-            string.Join("\n", lines));
+            string.Join("\n", lines)) {
+            ForwardTemperatures = forward.Length == 0 ? null : Temperatures("PRIMER_LEFT_0"),
+            ReverseTemperatures = reverse.Length == 0 ? null : Temperatures("PRIMER_RIGHT_0")
+        };
     }
 }

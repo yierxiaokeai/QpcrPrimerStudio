@@ -97,6 +97,11 @@ public sealed record SequenceRegion(int Start, int Length);
 public sealed record PrimerMetrics(string Sequence, int Start, int End, double Tm, double Gc,
     double HairpinTm, double SelfAnyTm, double SelfEndTm, string HairpinStructure, string SelfStructure);
 
+public enum CandidateOrigin { Automatic, Manual, Edited }
+
+// Additional Primer3 evaluations appended to an existing candidate table keep their original engine records.
+public sealed record ManualPairEvidence(string RawInput, string RawOutput, string Message);
+
 public sealed class PrimerCandidate
 {
     public string Id { get; set; } = Guid.NewGuid().ToString("N");
@@ -119,13 +124,19 @@ public sealed class PrimerCandidate
     public bool Locked { get; set; }
     public string? ParentCandidateId { get; set; }
     public int Revision { get; set; } = 1;
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)]
+    public CandidateOrigin Origin { get; set; }
+    [System.Text.Json.Serialization.JsonIgnore]
+    public string OriginLabel => Origin switch { CandidateOrigin.Manual => "手工录入", CandidateOrigin.Edited => "手工修改", _ => "自动设计" };
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public ManualPairEvidence? ManualEvaluation { get; set; }
     public string ThermodynamicEvidence { get; set; } = "";
     public List<string> ConstraintWarnings { get; set; } = [];
     public string SpecificitySummary => Specificity.Count == 0 ? "未检查" :
         string.Join("；", Specificity.Select(s => $"{s.Kind}：{s.Status}"));
 }
 
-public sealed class TargetRun
+public sealed class TargetRun : System.Text.Json.Serialization.IJsonOnDeserialized
 {
     public SequenceTarget Target { get; set; } = new();
     public string State { get; set; } = "等待";
@@ -142,6 +153,14 @@ public sealed class TargetRun
     // Smart previews retain their own evidence. HairpinScreening remains the filter applied to the candidate list.
     public HairpinScreeningReport? SmartExportScreening { get; set; }
     public int AcceptedCount => Candidates.Count(c => c.Assessment.Accepted);
+    void System.Text.Json.Serialization.IJsonOnDeserialized.OnDeserialized()
+    {
+        // Older files recorded a two-primer check in the engine input, before origin was an explicit field.
+        if (RawInput?.Split('\n').Any(line => line.TrimEnd('\r') == "PRIMER_TASK=check_primers") != true || Candidates is null) return;
+        foreach (var candidate in Candidates.Where(c => c?.Origin == CandidateOrigin.Automatic))
+            candidate.Origin = candidate.ParentCandidateId is null ? CandidateOrigin.Manual :
+                Candidates.FirstOrDefault(c => c?.Id == candidate.ParentCandidateId)?.Origin ?? CandidateOrigin.Edited;
+    }
     public override string ToString() => $"{Target.Id} · {State} · {Candidates.Count} 对";
 }
 
@@ -164,6 +183,7 @@ public sealed class ProjectDocument
     public List<OligoInspection> OligoInspections { get; set; } = [];
     public HairpinScreenSettings HairpinSettings { get; set; } = new();
     public TemplateEditorDraft? EditorDraft { get; set; }
+    public PcrPurposeDraft? PurposeDraft { get; set; }
     public TemplateEditorDraft? UnassignedDraft { get; set; }
     public Dictionary<string, TemplateEditorDraft> TargetDrafts { get; set; } = [];
     [System.Text.Json.Serialization.JsonIgnore] public string? LoadedFilePath { get; set; }
@@ -172,6 +192,8 @@ public sealed class ProjectDocument
     public bool UseSharedSearchParameters { get; set; }
     public List<SmartExportReport> SmartExportReports { get; set; } = [];
 }
+
+public sealed record PcrPurposeDraft(PcrPurpose Purpose, string StartText, string EndText, string MinText, string MaxText);
 
 public sealed record TemplateEditorDraft(string? SelectedTargetId, string TargetName, string TemplateText,
     string JunctionText, string ExpectedText)

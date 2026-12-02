@@ -14,7 +14,14 @@ public sealed partial class Primer3Engine(string executable)
         target.Validate();
         p = target.ParameterOverride ?? p;
         regions ??= new TargetRegionSettings();
+        var goal = regions.PcrGoal;
+        if (goal is not null)
+        {
+            p = goal.Effective(p, target.Sequence.Length);
+            regions = goal.Regions(regions);
+        }
         var plan = TargetRegionEngine.Plan(target, regions, reference);
+        if (goal is not null) plan.Evidence.Add(goal.PositionLabel(target.Sequence.Length));
         if (reference?.Find(target.Id) is { } annotation)
             target = target with { Junctions = annotation.Junctions, GeneId = annotation.GeneId, ExonBlocks = annotation.Exons,
                 ReferenceGenomeSha256 = reference!.Assets.FirstOrDefault(a => a.Role == "Genome")?.Sha256 ?? "",
@@ -24,7 +31,7 @@ public sealed partial class Primer3Engine(string executable)
         used.Validate(target.Sequence.Length);
         if (p.RequireJunction && target.Junctions.Count == 0)
             throw new ArgumentException($"{target.Id}：要求跨连接位点，但没有可用注释。");
-        var input = CreateInput(target, used, forward, reverse);
+        var input = CreateInput(target, used, forward, reverse, goal);
         var output = await ProcessRunner.RunAsync(executable, ["--strict_tags", "--default_version=2"], input, token);
         var data = ReadRecord(output.Output);
         if (data.TryGetValue("PRIMER_ERROR", out var error) && !string.IsNullOrWhiteSpace(error))
@@ -51,6 +58,7 @@ public sealed partial class Primer3Engine(string executable)
             run.Candidates.Add(new PrimerCandidate
             {
                 TargetId = target.Id, Rank = i + 1, Forward = left, Reverse = right, Provenance = provenance,
+                Origin = forward is not null && reverse is not null ? CandidateOrigin.Manual : CandidateOrigin.Automatic,
                 ProductLength = size, Amplicon = target.Sequence.Substring(left.Start - 1, size),
                 Penalty = Number(data, $"PRIMER_PAIR_{i}_PENALTY"),
                 PairAnyTm = Number(data, $"PRIMER_PAIR_{i}_COMPL_ANY_TH"),
@@ -58,7 +66,7 @@ public sealed partial class Primer3Engine(string executable)
                 PairStructure = Structure(data, $"PRIMER_PAIR_{i}_COMPL_ANY_STUCT"),
                 ConstraintWarnings = new[] { $"PRIMER_LEFT_{i}_PROBLEMS", $"PRIMER_RIGHT_{i}_PROBLEMS", $"PRIMER_PAIR_{i}_PROBLEMS" }
                     .Where(data.ContainsKey).Select(key => $"{key}：{data[key]}").ToList(),
-                JunctionEvidence = target.Junctions.Count == 0 ? "外显子策略未检查" : junctions.Count == 0
+                JunctionEvidence = goal is not null ? "常规 PCR：不要求跨连接位点" : target.Junctions.Count == 0 ? "外显子策略未检查" : junctions.Count == 0
                     ? "未跨连接位点" : $"跨连接位点：{string.Join(", ", junctions)}（cDNA 前一外显子末位）"
             });
             CandidateQualityEngine.Evaluate(run.Candidates[^1], target, used, regions, plan, reference);
@@ -70,10 +78,15 @@ public sealed partial class Primer3Engine(string executable)
             $"\nPrimer3 返回 {count} 对；质量保留 {run.AcceptedCount} 对；排除 {count - run.AcceptedCount} 对。\n" +
             "Primer3 EXPLAIN 是引擎内部搜索统计，质量排除计数以返回的成对候选为单位。\n" +
             string.Join("\n", run.RejectionCounts.Select(kv => $"{kv.Value} 对：{kv.Key}"));
+        if (count == 0 && goal is not null)
+            run.Message = goal.PositionLabel(target.Sequence.Length) + (goal.Purpose == PcrPurpose.Cloning ?
+                "：固定两端没有找到同时满足条件的引物对；请核对片段边界及引物条件。\n" :
+                "：标记两侧没有找到满足条件的引物对；请核对侧翼序列及产物范围。\n") + run.Message;
         return run;
     }
 
-    public static string CreateInput(SequenceTarget t, DesignParameters p, string? forward = null, string? reverse = null)
+    public static string CreateInput(SequenceTarget t, DesignParameters p, string? forward = null, string? reverse = null,
+        PcrDesignGoal? goal = null)
     {
         var values = new Dictionary<string, object>
         {
@@ -98,6 +111,16 @@ public sealed partial class Primer3Engine(string executable)
             ["PRIMER_SALT_CORRECTIONS"] = 1, ["PRIMER_EXPLAIN_FLAG"] = 1,
             ["PRIMER_SECONDARY_STRUCTURE_ALIGNMENT"] = 1
         };
+        if (goal is not null)
+        {
+            var (start, end) = goal.Bounds(t.Sequence.Length);
+            if (goal.Purpose == PcrPurpose.Identification) values["SEQUENCE_TARGET"] = $"{start - 1},{end - start + 1}";
+            else
+            {
+                values["SEQUENCE_FORCE_LEFT_START"] = start - 1;
+                values["SEQUENCE_FORCE_RIGHT_START"] = end - 1;
+            }
+        }
         if (p.IncludedLength > 0) values["SEQUENCE_INCLUDED_REGION"] = $"{p.IncludedStart - 1},{p.IncludedLength}";
         if (p.ForwardRegionLength > 0 || p.ReverseRegionLength > 0)
         {

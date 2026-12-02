@@ -65,7 +65,7 @@ public partial class MainViewModel
             var detached = JsonSerializer.Deserialize<ProjectDocument>(bytes, ProjectStore.JsonOptions)!;
             var fingerprint = Convert.ToHexString(SHA256.HashData(bytes));
             var path = ProjectPath == "尚未保存"
-                ? selectionDraftPath ??= Path.Combine(storageRoot, "drafts", $"qPCR-{DateTime.Now:yyyyMMdd-HHmmss}-{Guid.NewGuid():N}.qpcrproject")
+                ? selectionDraftPath ??= Path.Combine(storageRoot, "drafts", $"PrimerStudio-{DateTime.Now:yyyyMMdd-HHmmss}-{Guid.NewGuid():N}.qpcrproject")
                 : Path.GetFullPath(ProjectPath);
             AutoSaveStatus = "正在自动保存勾选…";
             var task = SaveSelectionCoreAsync(path, detached, fingerprint, autoSaveSession, version);

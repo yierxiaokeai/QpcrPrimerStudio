@@ -1,0 +1,33 @@
+<UserControl x:Class="QpcrPrimerStudio.Desktop.PcrPurposePicker"
+ xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+ <UserControl.Resources>
+  <Style x:Key="FieldLabel" TargetType="TextBlock"><Setter Property="VerticalAlignment" Value="Center"/><Setter Property="Margin" Value="0,0,6,0"/></Style>
+  <Style x:Key="NumberField" TargetType="TextBox" BasedOn="{StaticResource {x:Type TextBox}}"><Setter Property="Width" Value="60"/><Setter Property="Margin" Value="0,2,0,2"/><Setter Property="VerticalContentAlignment" Value="Center"/></Style>
+ </UserControl.Resources>
+ <StackPanel>
+  <WrapPanel>
+   <StackPanel Orientation="Horizontal" Margin="0,0,12,0">
+    <TextBlock Text="用途" Style="{StaticResource FieldLabel}"/>
+    <ComboBox x:Name="PurposeBox" AutomationProperties.Name="设计用途" SelectedIndex="{Binding PurposeIndex, Mode=TwoWay}" MinWidth="145" Margin="0,2">
+     <ComboBoxItem>基因表达 RT-qPCR</ComboBoxItem><ComboBoxItem>基因鉴定 PCR</ComboBoxItem><ComboBoxItem>基因克隆 PCR</ComboBoxItem>
+    </ComboBox>
+   </StackPanel>
+   <StackPanel x:Name="RegionPanel" Orientation="Horizontal" Margin="0,0,12,0" Visibility="{Binding UsesCoordinates, Converter={StaticResource BoolVisibility}}">
+    <TextBlock Text="{Binding RegionLabel}" Style="{StaticResource FieldLabel}"/>
+    <TextBox x:Name="StartBox" Style="{StaticResource NumberField}" AutomationProperties.Name="目标起点" ToolTip="起点 · 从 1 开始计数" Text="{Binding StartText, UpdateSourceTrigger=PropertyChanged}"/>
+    <TextBlock Text="至" VerticalAlignment="Center" Margin="4,0"/>
+    <TextBox x:Name="EndBox" Style="{StaticResource NumberField}" AutomationProperties.Name="目标末位" ToolTip="末位 · 包含该碱基" Text="{Binding EndText, UpdateSourceTrigger=PropertyChanged}"/>
+   </StackPanel>
+   <StackPanel x:Name="ProductPanel" Orientation="Horizontal" Visibility="{Binding IsIdentification, Converter={StaticResource BoolVisibility}}">
+    <TextBlock Text="产物长度 (bp)" Style="{StaticResource FieldLabel}"/>
+    <TextBox x:Name="MinBox" Style="{StaticResource NumberField}" AutomationProperties.Name="最小产物长度" ToolTip="最小产物长度（bp）" Text="{Binding MinText, UpdateSourceTrigger=PropertyChanged}"/>
+    <TextBlock Text="至" VerticalAlignment="Center" Margin="4,0"/>
+    <TextBox x:Name="MaxBox" Style="{StaticResource NumberField}" AutomationProperties.Name="最大产物长度" ToolTip="最大产物长度（bp）" Text="{Binding MaxText, UpdateSourceTrigger=PropertyChanged}"/>
+   </StackPanel>
+  </WrapPanel>
+  <TextBlock Text="{Binding Hint}" Style="{StaticResource Caption}" Margin="0,2,0,4" Visibility="{Binding UsesCoordinates, Converter={StaticResource BoolVisibility}}" TextWrapping="Wrap"/>
+  <TextBlock x:Name="Problem" Text="{Binding Problem}" Foreground="{DynamicResource AccentBrush}" TextWrapping="Wrap" AutomationProperties.LiveSetting="Polite">
+   <TextBlock.Style><Style TargetType="TextBlock"><Style.Triggers><DataTrigger Binding="{Binding Problem}" Value=""><Setter Property="Visibility" Value="Collapsed"/></DataTrigger></Style.Triggers></Style></TextBlock.Style>
+  </TextBlock>
+ </StackPanel>
+</UserControl>

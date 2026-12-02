@@ -4,6 +4,8 @@ public enum TargetRegionMode { EntireTranscript, CdsOnly, ThreePrimeUtr, FivePri
 public enum ExpressionMode { TemplateOnly, TotalGene, IsoformSpecific, SelectedTranscripts }
 public sealed record TargetRegionSettings
 {
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public PcrDesignGoal? PcrGoal { get; init; }
     public TargetRegionMode Mode { get; init; } = TargetRegionMode.PreferCds;
     public ExpressionMode Expression { get; init; } = ExpressionMode.TemplateOnly;
     public int AvoidFivePrime { get; init; } = 50;

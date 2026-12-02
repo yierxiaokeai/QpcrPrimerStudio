@@ -23,12 +23,13 @@ public partial class App : Application
             }
             return;
         }
+        var logFolder = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "QpcrPrimerStudio");
+        var errors = new DispatcherErrorReporter(Dispatcher, logFolder,
+            message => MessageBox.Show(message, "PrimerStudio", MessageBoxButton.OK, MessageBoxImage.Error));
         DispatcherUnhandledException += (_, args) =>
         {
-            var folder = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "QpcrPrimerStudio");
-            var warning = DiagnosticLog.TryAppend(folder, args.Exception);
-            MessageBox.Show("操作失败：" + args.Exception.Message + "\n" + (warning ?? "详细错误已写入日志。"), "qPCR Primer Studio", MessageBoxButton.OK, MessageBoxImage.Error);
             args.Handled = true;
+            errors.Report(args.Exception);
         };
         var viewModel = new MainViewModel();
         await viewModel.RecoverLastAutoSaveAsync();

@@ -76,6 +76,9 @@ public static class ProjectValidation
         }
         void Regions(TargetRegionSettings settings)
         {
+            if (settings.PcrGoal is { } goal && (!Enum.IsDefined(goal.Purpose) || goal.Start is <= 0 || goal.End is <= 0 ||
+                goal.End < goal.Start || goal.Purpose == PcrPurpose.Identification && (goal.MarkerMinProduct < 40 || goal.MarkerMaxProduct < goal.MarkerMinProduct)))
+                throw new InvalidDataException("工程 PCR 用途、区间或鉴定产物范围无效。");
             if (!Enum.IsDefined(settings.Mode) || !Enum.IsDefined(settings.Expression) || settings.AvoidFivePrime < 0 || settings.AvoidThreePrime < 0 ||
                 settings.VariantTerminalBases < 1 || settings.ScoreWeights.Values.Any(v => v < 0)) throw new InvalidDataException("工程区域策略无效。");
         }
@@ -93,6 +96,8 @@ public static class ProjectValidation
             throw new InvalidDataException("项目包含重复靶标。");
         var ids = project.Targets.Select(t => t.Id).ToHashSet(StringComparer.Ordinal);
         Regions(project.RegionSettings); HairpinSettings(project.HairpinSettings);
+        if (project.PurposeDraft is { } d && (!Enum.IsDefined(d.Purpose) || d.StartText is null || d.EndText is null ||
+            d.MinText is null || d.MaxText is null)) throw new InvalidDataException("工程的 PCR 用途草稿不完整。");
         foreach (var run in project.Runs)
         {
             Target(run.Target); Regions(run.RegionSettings);
@@ -108,6 +113,11 @@ public static class ProjectValidation
             {
                 if (string.IsNullOrWhiteSpace(c.Id) || c.TargetId != run.Target.Id || c.ProductLength <= 0 || c.Revision < 1)
                     throw new InvalidDataException("候选身份、靶标引用或产物长度无效。");
+                if (!Enum.IsDefined(c.Origin) || c.Origin == CandidateOrigin.Edited && string.IsNullOrWhiteSpace(c.ParentCandidateId))
+                    throw new InvalidDataException("候选来源或修改记录无效。");
+                if (c.ManualEvaluation is { } entry && (c.Origin == CandidateOrigin.Automatic || c.Provenance is null ||
+                    string.IsNullOrWhiteSpace(entry.RawInput) || string.IsNullOrWhiteSpace(entry.RawOutput) || entry.Message is null))
+                    throw new InvalidDataException("手工候选的引擎记录或参数不完整。");
                 Metrics(c.Forward, run.Target.Sequence, false); Metrics(c.Reverse, run.Target.Sequence, true);
                 if (c.Reverse.Start <= c.Forward.Start || c.Reverse.End <= c.Forward.End || (long)c.Reverse.End - c.Forward.Start + 1 != c.ProductLength ||
                     c.Amplicon.Length != c.ProductLength || c.Amplicon != run.Target.Sequence.Substring(c.Forward.Start - 1, c.ProductLength))
@@ -115,6 +125,7 @@ public static class ProjectValidation
                 if (c.Provenance is { } provenance)
                 {
                     Parameters(provenance.Parameters, run.Target.Sequence.Length);
+                    Regions(provenance.Regions);
                     if (provenance.TemplateSha256.Length > 0 && provenance.TemplateSha256 != run.Target.Sha256)
                         throw new InvalidDataException("工程候选来源记录与历史模板指纹不对应。");
                 }

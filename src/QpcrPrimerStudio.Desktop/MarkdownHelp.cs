@@ -79,6 +79,14 @@ public static class MarkdownHelp
                 case LiteralInline literal: target.Add(new Run(literal.Content.ToString())); break;
                 case CodeInline code: target.Add(new Run(code.Content) { FontFamily = new FontFamily("Consolas") }); break;
                 case LineBreakInline: target.Add(new LineBreak()); break;
+                case LinkInline link when Uri.TryCreate(link.Url, UriKind.Absolute, out var url) && url.Scheme == Uri.UriSchemeHttps:
+                    var source = new Hyperlink { NavigateUri = url, ToolTip = url.AbsoluteUri };
+                    source.Click += (_, _) =>
+                    {
+                        try { System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(url.AbsoluteUri) { UseShellExecute = true }); }
+                        catch (System.ComponentModel.Win32Exception) { MessageBox.Show($"无法打开默认浏览器。资料地址：\n{url.AbsoluteUri}", "PrimerStudio"); }
+                    };
+                    Append(source.Inlines, link); target.Add(source); break;
                 case EmphasisInline emphasis:
                     Span span = emphasis.DelimiterCount >= 2 ? new Bold() : new Italic(); Append(span.Inlines, emphasis); target.Add(span); break;
                 case ContainerInline child: Append(target, child); break;

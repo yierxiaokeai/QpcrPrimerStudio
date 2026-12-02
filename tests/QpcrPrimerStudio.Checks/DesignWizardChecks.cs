@@ -179,12 +179,21 @@ internal static class DesignWizardChecks
                 capture(w, "wizard-input.png");
                 Click(next); Settle(w);
                 Check(((FrameworkElement)w.FindName("ReviewPage")).IsVisible, "The real Next button opens review");
+                var plannedTa = (TextBox)w.FindName("PlannedTaInput");
+                var projectTa = vm.HairpinSettings.AnnealingC;
+                Check(plannedTa.IsVisible && double.Parse(plannedTa.Text) == projectTa, "Review starts with the project's planned annealing temperature");
+                plannedTa.Text = "95"; Click((Button)w.FindName("StartButton")); Settle(w);
+                Check(vm.Targets.Count == originalCount && vm.HairpinSettings.AnnealingC == projectTa &&
+                    ((TextBlock)w.FindName("Feedback")).Text.Contains("20–90"), "An invalid Ta leaves templates and project settings unchanged");
+                const double batchTa = 62.5;
+                plannedTa.Text = batchTa.ToString(System.Globalization.CultureInfo.CurrentCulture);
+                Check(string.IsNullOrEmpty(((TextBlock)w.FindName("Feedback")).Text), "Correcting the planned Ta clears the obsolete validation message");
                 var reviewGrid = (DataGrid)w.FindName("ReviewGrid");
-                Check(reviewGrid.Columns[0].ActualWidth >= 95 && reviewGrid.Columns.Skip(1).All(c => c.ActualWidth >= 64),
+                Check(reviewGrid.Columns[0].ActualWidth >= 95 && reviewGrid.Columns.Skip(1).Where(c => c.Visibility == Visibility.Visible).All(c => c.ActualWidth >= 64),
                     "Review gives each effective parameter a readable column at compact width");
                 capture(w, "wizard-review.png");
                 Click((Button)w.FindName("BackButton")); w.UpdateLayout();
-                Check(((FrameworkElement)w.FindName("InputPage")).IsVisible && vm.Targets.Count == originalCount,
+                Check(((FrameworkElement)w.FindName("InputPage")).IsVisible && vm.Targets.Count == originalCount && vm.HairpinSettings.AnnealingC == projectTa,
                     "Returning from review preserves choices without running or committing templates");
                 foreach (var item in inputs.Items.Cast<WizardInput>().Where(i => i.Target.Id == alpha.Id || i.Target.Id == isoform.Id || i.Target.Id == bad.Id || i.Target.Id == foldTarget.Id))
                     item.Included = true;
@@ -194,6 +203,9 @@ internal static class DesignWizardChecks
                 Settle(w);
                 var grid = (DataGrid)w.FindName("ResultsGrid");
                 var uiRows = grid.Items.Cast<WizardGeneRow>().ToList();
+                Check(vm.HairpinSettings.AnnealingC == batchTa && vm.Snapshot().SmartExportReports.Last().Settings.AnnealingC == batchTa &&
+                    ((TextBlock)w.FindName("Summary")).Text.Contains(batchTa.ToString(System.Globalization.CultureInfo.CurrentCulture)) &&
+                    plan.Report.Settings.AnnealingC == projectTa, "Results use the entered batch Ta, alongside the unchanged earlier screening record");
                 Check(uiRows.Count == 5 && uiRows.Count(r => r.Recommended) == 4 && ((Button)w.FindName("ExportButton")).IsEnabled,
                     "Six guided targets show five gene outcomes automatically before export, including a design failure");
                 var family = uiRows.Single(r => r.Gene == alpha.GeneId);
@@ -240,6 +252,117 @@ internal static class DesignWizardChecks
             });
             Check(shown is not null && vm.SelectedRun == shown && vm.SelectedTarget?.Id == "UI-A" && vm.ResultsTabIndex == 0,
                 "Viewing a guided result opens the exact run and candidate table in the original workbench");
+
+            var known = fixture.Runs.First(r => r.AcceptedCount > 0).Candidates.First(c => c.Assessment.Accepted);
+            var template = new SequenceTarget { Id = "Marker-template", Sequence = sequence };
+            var shortTarget = new SequenceTarget { Id = "Short-template", Sequence = sequence[..40] };
+            vm.Restore(new() { Targets = [template, shortTarget], AutoSpecificity = false });
+            vm.SelectedTarget = template;
+            void PickPurpose(Window window, PcrPurposePicker picker, int index, int start, int end)
+            {
+                var combo = (ComboBox)picker.FindName("PurposeBox");
+                combo.IsDropDownOpen = true;
+                Settle(window);
+                Check(combo.IsDropDownOpen && !window.OwnedWindows.Cast<Window>().Any(w => w.IsVisible),
+                    "Purpose selection opens a native drop-down on the current page");
+                combo.SetCurrentValue(ComboBox.SelectedIndexProperty, index); combo.IsDropDownOpen = false;
+                ((TextBox)picker.FindName("StartBox")).SetCurrentValue(TextBox.TextProperty, start.ToString());
+                ((TextBox)picker.FindName("EndBox")).SetCurrentValue(TextBox.TextProperty, end.ToString());
+                Settle(window);
+                Check(((FrameworkElement)picker.FindName("RegionPanel")).IsVisible &&
+                    ((FrameworkElement)picker.FindName("ProductPanel")).IsVisible == (index == 1),
+                    "Only the selected purpose's editable parameters are shown inline");
+                capture(window, index == 1 ? "pcr-identification.png" : "pcr-purpose.png");
+            }
+            var workbenchPicker = Children<PcrPurposePicker>(shell).Single();
+            Check(!((FrameworkElement)workbenchPicker.FindName("RegionPanel")).IsVisible &&
+                !((FrameworkElement)workbenchPicker.FindName("ProductPanel")).IsVisible, "Expression mode keeps the toolbar compact");
+            PickPurpose(shell, workbenchPicker, 1, 280, 320);
+            var endBox = (TextBox)workbenchPicker.FindName("EndBox");
+            endBox.SetCurrentValue(TextBox.TextProperty, "200"); Settle(shell);
+            Wait(vm.ConfigureSearchCommand.ExecuteAsync(null), dispatcher);
+            Check(vm.Runs.Count == 0 && vm.Status.Contains("末位") && ((TextBlock)workbenchPicker.FindName("Problem")).IsVisible,
+                "An invalid inline interval is shown and blocks a workbench design using the previous bounds");
+            var draftProject = vm.Snapshot();
+            Check(draftProject.RegionSettings.PcrGoal?.End == 320 && draftProject.PurposeDraft?.EndText == "200",
+                "Manual project saving retains an invalid endpoint separately from the last valid interval");
+            endBox.SetCurrentValue(TextBox.TextProperty, "320"); Settle(shell);
+            Wait(vm.ConfigureSearchCommand.ExecuteAsync(null), dispatcher);
+            var markerRun = vm.Runs.Single();
+            Check(markerRun.AcceptedCount > 0 && markerRun.Candidates.All(c => c.Forward.End < 280 && c.Reverse.Start > 320 &&
+                c.ProductLength is >= 150 and <= 800 && c.Assessment.Components.All(s => s.Metric != "gDNA")),
+                "Workbench identification designs real amplicons spanning both sides of the selected marker under conventional PCR scoring");
+            vm.PurposeInput.MinText = "";
+            Check(Wait(vm.AutoSaveSelectionAsync(markerRun.Candidates[0], true), dispatcher),
+                "Checking an existing candidate still saves while a purpose field is unfinished");
+            var savedDraft = Wait(ProjectStore.LoadAsync(vm.ProjectPath), dispatcher);
+            vm.Restore(savedDraft); Settle(shell);
+            Check(vm.Runs.Single().Candidates[0].Selected && savedDraft.RegionSettings.PcrGoal is { Start: 280, End: 320, MarkerMinProduct: 150 }
+                && vm.PurposeInput.MinText == "" && vm.PurposeInput.Problem.Contains("产物长度"),
+                "Reopening restores the checked pair, last valid settings, unfinished product text and validation feedback");
+            Wait(vm.ConfigureSearchCommand.ExecuteAsync(null), dispatcher);
+            Check(vm.Runs.Count == 1 && vm.Status.Contains("产物长度"), "Reopened invalid purpose input cannot silently start a design");
+            vm.PcrGoal = new(PcrPurpose.Identification, 1, 2);
+            Check(vm.Snapshot().PurposeDraft is null, "Correcting purpose input removes the obsolete project draft");
+            Wait(vm.ConfigureSearchCommand.ExecuteAsync(null), dispatcher);
+            Check(vm.Runs.Last().State == "失败" && vm.Runs.Last().Message.Contains("侧翼"), "A marker at the template edge reports missing flanking sequence");
+            OpenAnd(w =>
+            {
+                var picker = (PcrPurposePicker)w.FindName("WizardPurposePicker");
+                PickPurpose(w, picker, 2, known.Forward.Start, known.Reverse.End);
+                Click((Button)w.FindName("SelectAllButton"));
+                var startBox = (TextBox)picker.FindName("StartBox");
+                startBox.SetCurrentValue(TextBox.TextProperty, "abc"); Settle(w); Click((Button)w.FindName("NextButton"));
+                Check(((FrameworkElement)w.FindName("InputPage")).IsVisible && ElementText(w, "Feedback").Contains("坐标") &&
+                    vm.PcrGoal?.Purpose == PcrPurpose.Identification, "Invalid wizard edits block review and leave the project purpose unchanged");
+                startBox.SetCurrentValue(TextBox.TextProperty, known.Forward.Start.ToString()); Settle(w);
+                Click((Button)w.FindName("NextButton")); Click((Button)w.FindName("StartButton"));
+                Pump(() => ((FrameworkElement)w.FindName("ResultPage")).IsVisible, dispatcher);
+                Check(((DataGrid)w.FindName("ResultsGrid")).Items.Count == 2, "Cloning wizard keeps both a successful fragment and an invalid neighbor in the same batch");
+                var finish = (Button)w.FindName("CloseButton");
+                Pump(() => finish.IsEnabled && !vm.IsBusy, dispatcher);
+                Click(finish);
+            });
+            var cloned = vm.Runs.Last(r => r.Target.Id == template.Id);
+            Check(cloned.AcceptedCount > 0 && cloned.Candidates.All(c => c.Forward.Start == known.Forward.Start && c.Reverse.End == known.Reverse.End &&
+                c.Amplicon == known.Amplicon && c.Assessment.Gdna.Level == "N/A" && c.Assessment.PolicyVersion == "conventional-PCR-1"),
+                "Cloning fixes both requested native fragment boundaries and retains the exact target sequence");
+            Check(vm.Runs.Last().Target.Id == shortTarget.Id && vm.Runs.Last().State == "失败" && vm.Runs.Last().Message.Contains("超出"),
+                "An out-of-bounds cloning interval names the local failure without shifting its endpoints");
+            var fullLength = known.Amplicon.Insert(known.Forward.Sequence.Length, sequence.Substring(70, 310));
+            var whole = DesignWizardSession.Open(vm);
+            whole.Goal = new(PcrPurpose.Cloning);
+            whole.AddPaste("Whole-fragment", fullLength);
+            var wholeReview = whole.Review().Single();
+            Wait(whole.StartAsync(), dispatcher);
+            var wholeRun = whole.Results.Single();
+            Check(fullLength.Length > 200 && wholeRun.AcceptedCount > 0 && wholeRun.Candidates.All(c =>
+                c.Forward.Start == 1 && c.Reverse.End == fullLength.Length && c.ProductLength == fullLength.Length &&
+                c.Amplicon == fullLength && c.Assessment.PolicyVersion == "conventional-PCR-1") &&
+                wholeReview.Product == $"{fullLength.Length}–{fullLength.Length} bp", "Blank cloning bounds amplify the complete long template beyond the qPCR product range");
+            var limit = 200;
+            var genome = Path.Combine(work, "whole-fragment.fa");
+            File.WriteAllText(genome, $">Whole-fragment\n{fullLength}\n");
+            var bindingEngine = new SpecificityEngine(EnginePaths.FromFolder(Path.Combine(root, "src", "QpcrPrimerStudio.Desktop", "bin", "Debug", "net10.0-windows", "tools")));
+            var db = Wait(bindingEngine.BuildDatabaseAsync(genome, "Fragment reference", "基因组", work, CancellationToken.None), dispatcher);
+            var checkedCandidate = wholeRun.Candidates.First();
+            var coverage = Wait(bindingEngine.CheckAsync(checkedCandidate, wholeRun.Target,
+                db, new(MaxProduct: limit), work, CancellationToken.None), dispatcher);
+            Check(coverage.Status.Contains("不完整") && coverage.Evidence.Contains($"{fullLength.Length} bp") && coverage.Settings.MaxProduct == limit &&
+                coverage.Products.Count == 0, "A database search shorter than the intended amplicon explains its limit without claiming specificity");
+            var genomic = Wait(bindingEngine.CheckAsync(checkedCandidate, wholeRun.Target, db, new(MaxProduct: fullLength.Length),
+                work, CancellationToken.None), dispatcher);
+            Check(genomic.Products.Any(p => p.Expected && p.SubjectId == "Whole-fragment" && p.Start == 1 && p.End == fullLength.Length &&
+                p.Mismatches == 0 && p.FirstPrimer == "F" && p.SecondPrimer == "R"), "Genome database recognizes the intended full-length PCR product by record, coordinates and orientation");
+            var saved = Path.Combine(work, "purpose.qpcrproject"); var pcrProject = vm.Snapshot();
+            Wait(ProjectStore.SaveAsync(saved, pcrProject), dispatcher);
+            var restored = Wait(ProjectStore.LoadAsync(saved), dispatcher);
+            Check(restored.RegionSettings.PcrGoal?.Purpose == PcrPurpose.Cloning && restored.Runs.First().RegionSettings.PcrGoal?.Purpose == PcrPurpose.Identification,
+                "Current and historical PCR goals survive project reload independently");
+            var csv = Path.Combine(work, "purpose.csv"); ResultExporter.Export(csv, restored, false);
+            var exportedText = File.ReadAllText(csv);
+            Check(exportedText.Contains("RequestedRegion") && exportedText.Contains("基因鉴定 PCR") && exportedText.Contains("基因克隆 PCR") &&
+                exportedText.Contains($"克隆片段 {known.Forward.Start}–{known.Reverse.End}"), "Ordinary export retains design purpose and template coordinates");
         }
         finally
         {

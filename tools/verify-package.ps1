@@ -1,11 +1,11 @@
 $ErrorActionPreference = 'Stop'
 $repoRoot = Split-Path $PSScriptRoot -Parent
 $packageDirectory = if ($args.Count -gt 0) { [IO.Path]::GetFullPath([string]$args[0], $repoRoot) } else { Join-Path $repoRoot 'artifacts/single-file' }
-$source = Join-Path $packageDirectory 'QpcrPrimerStudio.exe'
+$source = Join-Path $packageDirectory 'PrimerStudio.exe'
 if (!(Test-Path -LiteralPath $source)) { throw 'Single-file executable is missing.' }
 $work = Join-Path $repoRoot ('artifacts/package-checks/' + [datetime]::Now.ToString('yyyyMMdd-HHmmss-fff'))
 New-Item -ItemType Directory -Path $work -Force | Out-Null
-$executable = Join-Path $work 'QpcrPrimerStudio.exe'
+$executable = Join-Path $work 'PrimerStudio.exe'
 Copy-Item -LiteralPath $source -Destination $executable
 $report = Join-Path $work 'verification.json'
 $previousExtractionRoot = $env:DOTNET_BUNDLE_EXTRACT_BASE_DIR
