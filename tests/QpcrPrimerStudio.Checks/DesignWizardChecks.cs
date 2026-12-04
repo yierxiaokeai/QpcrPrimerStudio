@@ -27,7 +27,7 @@ internal static class DesignWizardChecks
         SynchronizationContext.SetSynchronizationContext(new DispatcherSynchronizationContext(dispatcher));
         var vm = new MainViewModel(Path.Combine(root, "src", "QpcrPrimerStudio.Desktop", "bin", "Debug", "net10.0-windows", "tools"), Path.Combine(work, "wizard-profile"));
         var sequence = fixture.Runs.First(r => r.Candidates.Count > 0).Target.Sequence;
-        var alpha = new SequenceTarget { Id = "Wizard-A", GeneId = "Wizard-family", Sequence = sequence, ParameterOverride = new() { MaxProduct = 180 } };
+        var alpha = new SequenceTarget { Id = "Wizard-A", GeneId = "Wizard-family", Sequence = sequence, ParameterOverride = new() { MinProduct = 80, MaxProduct = 180 } };
         var other = alpha with { Id = "Unrelated", GeneId = "", ParameterOverride = null };
         var bad = alpha with { Id = "Wizard-short", GeneId = "", Sequence = sequence[..45], ParameterOverride = new() { IncludedStart = 80, IncludedLength = 10 } };
         var shell = new MainWindow(vm) { Owner = owner, ShowInTaskbar = false, ShowActivated = false,
@@ -64,7 +64,7 @@ internal static class DesignWizardChecks
             batch.Inputs.Single(i => i.Target.Id == alpha.Id).Included = true;
             batch.Inputs.Single(i => i.Target.Id == bad.Id).Included = true;
             var review = batch.Review();
-            Check(review.Count == 3 && review.Any(r => r.Id == "Wizard-file" && r.Product == "80–200 bp"),
+            Check(review.Count == 3 && review.Any(r => r.Id == "Wizard-file" && r.Product == "70–150 bp"),
                 "Mixed current and imported targets preview actual common and individual parameters");
             Wait(batch.StartAsync(), dispatcher);
             Check(batch.Results.Count == 3 && batch.Results.Count(r => r.AcceptedCount > 0) == 2 &&

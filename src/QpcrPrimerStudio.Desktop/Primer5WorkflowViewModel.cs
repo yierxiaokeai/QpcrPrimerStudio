@@ -17,9 +17,11 @@ public partial class MainViewModel
     [RelayCommand(CanExecute = nameof(CanWork))]
     private async Task ConfigureSearchAsync()
     {
+        SearchAttemptNotice = "";
         if (PurposeInput.UsesCoordinates) { lastSearchKind = PrimerSearchKind.Pairs; await DesignCurrentAsync(); return; }
         try
         {
+            RequireAvailableTargetId();
             var sequence = NormalizeTemplate();
             var target = (SelectedTarget ?? new SequenceTarget()) with { Id = TargetName.Trim(), Sequence = sequence,
                 Junctions = JunctionText.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).Select(Int).Distinct().Order().ToList(),
@@ -36,7 +38,7 @@ public partial class MainViewModel
             AdvancedMode = ((SearchCriteriaModel)dialog.DataContext).AdvancedMode;
             if (confirmed) await ExecuteSearchRequestAsync(dialog.Request!);
         }
-        catch (Exception ex) { ReportError(ex); }
+        catch (Exception ex) { ShowSearchStartFailure(ex); ReportError(ex); }
     }
     public async Task ExecuteSearchRequestAsync(SearchRequest request)
     {

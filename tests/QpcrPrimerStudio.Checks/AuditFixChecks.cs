@@ -121,11 +121,15 @@ internal static class AuditFixChecks
         var wide = seed.Parameters with { MinProduct = 360, MaxProduct = 410, MinGc = 20, MaxGc = 80 };
         var protectedRegion = new SequenceRegion(300, 4);
         var wideTarget = a with { ParameterOverride = wide with { ExcludedRegions = [protectedRegion] } };
-        var wideVm = Vm("wide-retry"); wideVm.Restore(new() { Targets = [wideTarget], Runs = [new() { Target = wideTarget, State = "无候选", UsedParameters = wideTarget.ParameterOverride }], Parameters = wide });
+        var wideRun = new TargetRun { Target = wideTarget, State = "无候选", UsedParameters = wideTarget.ParameterOverride,
+            RawInput = Primer3Engine.CreateInput(wideTarget, wideTarget.ParameterOverride!),
+            RawOutput = "PRIMER_LEFT_EXPLAIN=considered 1, low tm 1, ok 0\nPRIMER_RIGHT_EXPLAIN=considered 1, ok 1\nPRIMER_PAIR_EXPLAIN=considered 0, ok 0\n=\n" };
+        var wideVm = Vm("wide-retry"); wideVm.Restore(new() { Targets = [wideTarget], Runs = [wideRun], Parameters = wide });
         await wideVm.RelaxCurrentCommand.ExecuteAsync(null);
         Check(wideVm.Runs.Count == 2 && wideVm.Runs[^1].UsedParameters is { MaxProduct: 410, MinGc: 20, MaxGc: 80 },
             "Relaxed retry retains an already wider product and GC interval");
         Check(wideVm.Runs[^1].UsedParameters!.ExcludedRegions.Contains(protectedRegion), "Relaxed retry retains the target's own excluded interval");
+        count += await AdaptiveRetryChecks.RunAsync(root, work, seed, primer3);
 
         var validationVm = Vm("invalid-specificity"); validationVm.Restore(new());
         validationVm.BindDatabase(new("local", "转录本", "local", "local", "local", 1, DateTimeOffset.Now, "fixture"));

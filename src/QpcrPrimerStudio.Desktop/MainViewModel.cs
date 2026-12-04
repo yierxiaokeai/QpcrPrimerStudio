@@ -51,17 +51,17 @@ public partial class MainViewModel : ObservableObject
     [ObservableProperty] private string databaseKind = "转录本";
     [ObservableProperty] private string databaseSummary = "尚未选择数据库";
 
-    [ObservableProperty] private string minLength = "18";
-    [ObservableProperty] private string optLength = "20";
-    [ObservableProperty] private string maxLength = "24";
-    [ObservableProperty] private string minTm = "58";
-    [ObservableProperty] private string optTm = "60";
-    [ObservableProperty] private string maxTm = "62";
-    [ObservableProperty] private string minGc = "40";
-    [ObservableProperty] private string maxGc = "60";
-    [ObservableProperty] private string maxTmDifference = "2";
-    [ObservableProperty] private string minProduct = "80";
-    [ObservableProperty] private string maxProduct = "200";
+    [ObservableProperty] private string minLength = "";
+    [ObservableProperty] private string optLength = "";
+    [ObservableProperty] private string maxLength = "";
+    [ObservableProperty] private string minTm = "";
+    [ObservableProperty] private string optTm = "";
+    [ObservableProperty] private string maxTm = "";
+    [ObservableProperty] private string minGc = "";
+    [ObservableProperty] private string maxGc = "";
+    [ObservableProperty] private string maxTmDifference = "";
+    [ObservableProperty] private string minProduct = "";
+    [ObservableProperty] private string maxProduct = "";
     [ObservableProperty] private string returnCount = "10";
     [ObservableProperty] private string monovalentMm = "50";
     [ObservableProperty] private string magnesiumMm = "1.5";
@@ -91,11 +91,16 @@ public partial class MainViewModel : ObservableObject
         Directory.CreateDirectory(storageRoot);
         paths = EnginePaths.FromFolder(engineFolder ?? Path.Combine(AppContext.BaseDirectory, "tools"));
         library = new PrimerLibrary(Path.Combine(storageRoot, "primer-library.sqlite"));
+        LoadParameters(new DesignParameters());
+        PurposeInput.ApplyDefaultFields += ApplyDefaultFields;
         PurposeInput.Edited += () => { if (!loading) dirty = true; OnPropertyChanged(nameof(PcrGoal)); };
         WatchEditorConditions();
         PropertyChanged += (_, e) =>
         {
             if (loading || e.PropertyName is null) return;
+            if (!applyingDefaultFields && e.PropertyName is (nameof(MinLength) or nameof(OptLength) or nameof(MaxLength) or
+                nameof(MinTm) or nameof(OptTm) or nameof(MaxTm) or nameof(MaxTmDifference) or nameof(MinGc) or nameof(MaxGc) or
+                nameof(MinProduct) or nameof(MaxProduct))) PurposeInput.FollowPurposeDefaults = false;
             if (typeof(DesignParameters).GetProperty(e.PropertyName) is not null || e.PropertyName is nameof(ReturnCount) or nameof(ExcludedText)
                 or nameof(JunctionText) or nameof(ExpectedText) or nameof(CoverageText) or nameof(RegionMode) or nameof(ExpressionMode) or nameof(AvoidFivePrime)
                 or nameof(AvoidThreePrime) or nameof(AvoidVariants) or nameof(RejectTerminalVariants) or nameof(VariantTerminalBases)) dirty = true;
@@ -111,10 +116,11 @@ public partial class MainViewModel : ObservableObject
             if (property.GetValue(this) is IRelayCommand command) command.NotifyCanExecuteChanged();
     }
     partial void OnTemplateTextChanged(string value) { ClearTemplateInputError(); if (!loading) dirty = true; }
-    partial void OnTargetNameChanged(string value) { if (!loading) dirty = true; }
+    partial void OnTargetNameChanged(string value) { if (!loading) { dirty = true; RefreshTargetIdFeedback(); } }
     partial void OnSelectedTargetChanged(SequenceTarget? value)
     {
-        if (value is null) return;
+        SearchAttemptNotice = "";
+        if (value is null) { if (!loading) RefreshTargetIdFeedback(); return; }
         var wasLoading = loading;
         loading = true;
         TargetName = value.Id; TemplateText = value.Sequence;
@@ -123,10 +129,11 @@ public partial class MainViewModel : ObservableObject
         RestoreTargetDraft(value.Id);
         DisplayTarget = value;
         loading = wasLoading;
-        if (!loading) NavigateToTargetResults(value);
+        if (!loading) { RefreshTargetIdFeedback(); NavigateToTargetResults(value); }
     }
     partial void OnSelectedRunChanged(TargetRun? value)
     {
+        SearchAttemptNotice = "";
         if (value is null) { ClearCurrentResults(); RefreshHairpinView(true); return; }
         SynchronizeTargetWithRun(value);
         Candidates.Clear(); foreach (var candidate in value.Candidates) Candidates.Add(candidate);
@@ -204,10 +211,11 @@ public partial class MainViewModel : ObservableObject
         SpecificityInputs = new(MaxMismatches, MaxThreePrimeMismatches, SpecificityMaxProduct, MaxSubjects),
         SinglePrimerSearches = SinglePrimerSearches.ToList(), OligoInspections = OligoInspections.ToList(), HairpinSettings = HairpinSettings,
         EditorDraft = CurrentEditorDraft(), TargetDrafts = SnapshotTargetDrafts(), UnassignedDraft = SnapshotUnassignedDraft(), ParameterRecommendations = parameterRecommendations.ToList(),
-        UseSharedSearchParameters = UseSharedSearchParameters, SmartExportReports = smartExportReports.ToList() };
+        UseSharedSearchParameters = UseSharedSearchParameters, FollowPurposeDefaults = PurposeInput.FollowPurposeDefaults, SmartExportReports = smartExportReports.ToList() };
     public void Restore(ProjectDocument project)
     {
         ProjectValidation.Validate(project);
+        SearchAttemptNotice = "";
         ResetSelectionAutoSave();
         InitializeProjectVersion(project);
         loading = true;
@@ -235,6 +243,7 @@ public partial class MainViewModel : ObservableObject
         UseSharedSearchParameters = project.UseSharedSearchParameters;
         SelectedOnly = true;
         LoadParameters(project.Parameters); LoadRegions(project.RegionSettings, project.PurposeDraft); HairpinSettings = project.HairpinSettings;
+        PurposeInput.FollowPurposeDefaults = project.FollowPurposeDefaults;
         reference = project.Reference; assays = project.Assays.ToList(); databases.Clear(); foreach (var db in project.Databases) databases[db.Kind] = db;
         AutoSpecificity = project.AutoSpecificity; RefreshReference(); UpdateDatabaseSummary();
         (MaxMismatches, MaxThreePrimeMismatches, SpecificityMaxProduct, MaxSubjects) = project.SpecificityInputs;
@@ -250,15 +259,14 @@ public partial class MainViewModel : ObservableObject
         }
         }
         finally { loading = false; }
+        RefreshTargetIdFeedback();
         NavigateToTargetResults(SelectedTarget);
         LoadPrimerDraft(project.EditorDraft ?? targetDrafts.GetValueOrDefault(SelectedTarget?.Id ?? ""));
         dirty = false;
     }
     private void ApplyTemplate()
     {
-        var id = TargetName.Trim();
-        if (Targets.Any(t => t.Id == id) && SelectedTarget?.Id != id)
-            throw new InvalidOperationException($"靶标 ID“{id}”已属于其他序列，请填写独立 ID；已有靶标与原稿均已保留。");
+        RequireAvailableTargetId();
         var wasUnassigned = SelectedTarget is null;
         var target = new SequenceTarget { Id = TargetName.Trim(), Sequence = NormalizeTemplate(),
             Source = SelectedTarget?.Source ?? "粘贴序列", GeneId = SelectedTarget?.GeneId ?? "", ParameterOverride = SelectedTarget?.ParameterOverride,
@@ -269,10 +277,11 @@ public partial class MainViewModel : ObservableObject
             CoverageTranscripts = CoverageText.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).ToList() };
         target.Validate();
         var old = Targets.FirstOrDefault(t => t.Id == target.Id);
-        if (old is not null) Targets[Targets.IndexOf(old)] = target; else Targets.Add(target);
-        targetDrafts[target.Id] = CurrentEditorDraft() with { SelectedTargetId = target.Id, TargetName = target.Id, TemplateText = target.Sequence,
+        var appliedDraft = CurrentEditorDraft() with { SelectedTargetId = target.Id, TargetName = target.Id, TemplateText = target.Sequence,
             JunctionText = string.Join(",", target.Junctions), ExpectedText = string.Join(",", target.ExpectedSubjects), CoverageText = string.Join(",", target.CoverageTranscripts),
             ParentCandidateId = SelectedTarget?.Id == target.Id ? editParent?.Id : null };
+        if (old is not null) Targets[Targets.IndexOf(old)] = target; else Targets.Add(target);
+        targetDrafts[target.Id] = appliedDraft;
         SelectedTarget = target; dirty = true;
         if (wasUnassigned) unassignedDraft = null;
     }
@@ -280,10 +289,11 @@ public partial class MainViewModel : ObservableObject
     public IRelayCommand ApplyTemplateCommand => ApplyTemplateActionCommand;
     [RelayCommand(CanExecute = nameof(CanWork))] private void AddTarget()
     {
+        SearchAttemptNotice = "";
         if (SelectedTarget is null && HasUnassignedInput()) unassignedDraft = CurrentEditorDraft();
         SelectedTarget = null;
         NavigateToTargetResults(null);
-        TargetName = "target_" + (Targets.Count + 1); TemplateText = ""; JunctionText = ""; ExpectedText = ""; CoverageText = "";
+        TargetName = NextAvailableTargetId(); TemplateText = ""; JunctionText = ""; ExpectedText = ""; CoverageText = "";
         LoadPrimerDraft(null);
         InputExpanded = true; InputTabIndex = 0; ResultsTabIndex = 0;
         Status = "填写下一个基因的独立 ID 和序列；已有设计保留在任务记录中。";
@@ -304,7 +314,17 @@ public partial class MainViewModel : ObservableObject
         foreach (var target in incoming) Targets.Add(target);
         SelectedTarget = incoming.First(); dirty = true; Status = $"已导入 {incoming.Count} 个靶标。";
     });
-    [RelayCommand(CanExecute = nameof(CanWork))] private async Task DesignCurrentAsync() => await Busy(async token => { ApplyTemplate(); await DesignTargetsAsync([SelectedTarget!], ReadParameters(), token); });
+    [RelayCommand(CanExecute = nameof(CanWork))] private async Task DesignCurrentAsync() => await Busy(async token =>
+    {
+        try
+        {
+            ApplyTemplate();
+            SearchAttemptNotice = $"正在为 {SelectedTarget!.Id} 搜索引物…";
+            await DesignTargetsAsync([SelectedTarget], ReadParameters(), token);
+        }
+        catch (OperationCanceledException) { SearchAttemptNotice = ""; throw; }
+        catch (Exception ex) { ShowSearchStartFailure(ex); throw; }
+    });
     [RelayCommand(CanExecute = nameof(CanWork))] private async Task DesignAllAsync() => await Busy(async token =>
     {
         RequireSavedTargetInputs(includeSelected: false);
@@ -344,11 +364,17 @@ public partial class MainViewModel : ObservableObject
                     Runs.Add(new TargetRun { Target = targets[j], RegionSettings = jobInputs[j], State = "取消", Message = "用户取消，尚未开始此靶标。" });
                 throw;
             }
-            catch (Exception ex) { run ??= new TargetRun { Target = target, RegionSettings = jobInputs[i] }; run.State = "失败"; run.Message += "\n" + ex.Message; }
+            catch (Exception ex)
+            {
+                if (run is null) run = new TargetRun { Target = target, RegionSettings = jobInputs[i], Message = ex.Message };
+                else run.Message += "\n后续检查失败：" + ex.Message;
+                run.State = "失败";
+            }
             Runs.Add(run); SelectedRun = run; dirty = true; Progress = (i + 1) * 100d / targets.Count;
         }
         var completed = Runs.Skip(firstRun).Count(r => r.State == "完成" && r.AcceptedCount > 0);
-        Status = completed == targets.Count ? $"设计完成：{completed} 个靶标均有合格候选。" :
+        Status = targets.Count == 1 && completed == 0 ? $"{targets[0].Id}：{Runs[^1].State}。原因见当前设计结果。" :
+            completed == targets.Count ? $"设计完成：{completed} 个靶标均有合格候选。" :
             $"设计结束：{completed}/{targets.Count} 个靶标有合格候选。请在“任务记录”查看其余靶标的原因。";
     }
     [RelayCommand(CanExecute = nameof(CanWork))] private async Task AnalyzeManualAsync() => await Busy(async token =>
@@ -457,7 +483,7 @@ public partial class MainViewModel : ObservableObject
         if (dialog.ShowDialog() != true) return;
         await Busy(async token => { var project = await ProjectStore.LoadAsync(dialog.FileName, token); Restore(project); ProjectPath = dialog.FileName; Status = "项目已打开。"; });
     }
-    [RelayCommand(CanExecute = nameof(CanWork))] private async Task NewProjectAsync() { await FlushSelectionSavesAsync(); if (!ConfirmDiscard()) return; Restore(new ProjectDocument()); TargetName = "target_1"; TemplateText = ""; ProjectPath = "尚未保存"; dirty = false; }
+    [RelayCommand(CanExecute = nameof(CanWork))] private async Task NewProjectAsync() { await FlushSelectionSavesAsync(); if (!ConfirmDiscard()) return; Restore(new ProjectDocument { FollowPurposeDefaults = true }); TargetName = "target_1"; TemplateText = ""; ProjectPath = "尚未保存"; dirty = false; }
     [RelayCommand(CanExecute = nameof(CanWork))] private void Export() => TryAction(() =>
     {
         var scope = ResultExporter.DescribeOrdinaryExport(Runs, SelectedOnly);

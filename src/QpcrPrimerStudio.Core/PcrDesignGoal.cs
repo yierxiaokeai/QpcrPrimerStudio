@@ -4,7 +4,7 @@ public enum PcrPurpose { Identification, Cloning }
 
 // Coordinates throughout the UI and saved project are 1-based and inclusive.
 public sealed record PcrDesignGoal(PcrPurpose Purpose, int? Start = null, int? End = null,
-    int MarkerMinProduct = 150, int MarkerMaxProduct = 800)
+    int MarkerMinProduct = PurposeDefaults.MarkerMinProduct, int MarkerMaxProduct = PurposeDefaults.MarkerMaxProduct)
 {
     public string Label => Purpose == PcrPurpose.Identification ? "基因鉴定 PCR" : "基因克隆 PCR";
 

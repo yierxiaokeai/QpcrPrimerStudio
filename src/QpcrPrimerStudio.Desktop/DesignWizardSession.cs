@@ -67,17 +67,18 @@ public sealed class DesignWizardSession(MainViewModel workspace) : ObservableObj
     {
         var selected = Inputs.Where(i => i.Included).ToList();
         var goal = Goal;
-        var common = Workspace.CheckWizardInputs(selected, goal);
+        var common = Workspace.CheckWizardInputs(selected, goal, PurposeInput.FollowPurposeDefaults);
         return selected.Select(i =>
         {
             var p = i.Target.ParameterOverride ?? common;
+            var source = i.Target.ParameterOverride is not null ? "靶标独立参数" : PurposeInput.FollowPurposeDefaults ? "用途默认值" : "工程参数";
             if (goal is not null)
             {
                 try { p = goal.Effective(p, i.Target.Sequence.Length); }
-                catch (ArgumentException ex) { return new WizardReviewRow(i.Target.Id, $"{i.Target.Sequence.Length:N0} nt", "范围不适用", "—", i.Target.ParameterOverride is null ? "工程参数" : "靶标独立参数") { Region = ex.Message }; }
+                catch (ArgumentException ex) { return new WizardReviewRow(i.Target.Id, $"{i.Target.Sequence.Length:N0} nt", "范围不适用", "—", source) { Region = ex.Message }; }
             }
             return new WizardReviewRow(i.Target.Id, $"{i.Target.Sequence.Length:N0} nt", $"{p.MinProduct}–{p.MaxProduct} bp",
-                $"{p.MinTm:g}–{p.MaxTm:g} °C", i.Target.ParameterOverride is null ? "工程参数" : "靶标独立参数") { Region = goal?.PositionLabel(i.Target.Sequence.Length) ?? "" };
+                $"{p.MinTm:g}–{p.MaxTm:g} °C", source) { Region = goal?.PositionLabel(i.Target.Sequence.Length) ?? "" };
         }).ToList();
     }
     public Task StartAsync() => StartAsync(Workspace.HairpinSettings.AnnealingC);
@@ -88,7 +89,7 @@ public sealed class DesignWizardSession(MainViewModel workspace) : ObservableObj
         screening.Validate();
         Results = [];
         var selected = Inputs.Where(i => i.Included).ToList();
-        Results = await Workspace.RunWizardDesignAsync(selected, Goal, screening);
+        Results = await Workspace.RunWizardDesignAsync(selected, Goal, screening, PurposeInput.FollowPurposeDefaults);
         foreach (var row in selected.Where(i => i.IsNew && Workspace.Targets.Contains(i.Target))) row.IsNew = false;
     }
     public void ResetSelection()
@@ -101,7 +102,7 @@ public sealed class DesignWizardSession(MainViewModel workspace) : ObservableObj
 
 public partial class MainViewModel
 {
-    internal DesignParameters CheckWizardInputs(List<WizardInput> selected, PcrDesignGoal? goal)
+    internal DesignParameters CheckWizardInputs(List<WizardInput> selected, PcrDesignGoal? goal, bool followDefaults)
     {
         if (selected.Count == 0) throw new InvalidOperationException("请至少勾选一条序列。");
         foreach (var item in selected)
@@ -113,19 +114,21 @@ public partial class MainViewModel
         RequireSavedTargetInputs(true, selected.Select(i => i.Target.Id).ToHashSet(StringComparer.Ordinal));
         _ = ReadRegionSettings(goal);
         _ = AutoCheckSettings();
-        return ReadParameters();
+        var parameters = ReadParameters();
+        return followDefaults ? PurposeDefaults.For(goal?.Purpose).ApplyTo(parameters) : parameters;
     }
     internal string WizardSpecificity => databases.Count == 0 ? "本次会核对引物与输入序列的匹配情况。未绑定数据库，数据库特异性将标为未检查。" :
         AutoSpecificity ? $"本次会用已绑定的{string.Join("、", databases.Keys)}数据库检查特异性。" :
         "已绑定数据库，但自动特异性检查已关闭。缺少数据库核对记录的引物不会被推荐。";
 
-    internal async Task<List<TargetRun>> RunWizardDesignAsync(List<WizardInput> selected, PcrDesignGoal? goal, HairpinScreenSettings screening)
+    internal async Task<List<TargetRun>> RunWizardDesignAsync(List<WizardInput> selected, PcrDesignGoal? goal, HairpinScreenSettings screening, bool followDefaults)
     {
         if (!CanWork()) throw new InvalidOperationException("请等待当前任务结束。");
         var start = Runs.Count;
         await Busy(async token =>
         {
-            var parameters = CheckWizardInputs(selected, goal);
+            var parameters = CheckWizardInputs(selected, goal, followDefaults);
+            PurposeInput.FollowPurposeDefaults = followDefaults;
             PcrGoal = goal;
             HairpinSettings = screening;
             foreach (var item in selected.Where(i => i.IsNew)) { Targets.Add(item.Target); dirty = true; }

@@ -44,7 +44,7 @@ internal static class ParameterRecommendationUiChecks
             Check(model.MinProduct == "250" && model.Count == "3" && apply.IsEnabled,
                 "Finishing a recommendation leaves the search draft unchanged until Apply is chosen");
             Invoke(apply, owner.Dispatcher);
-            Check(model.MinProduct == "80" && model.MaxProduct == "200" && model.Count == "10",
+            Check(model.MinProduct == "70" && model.MaxProduct == "150" && model.Count == "10",
                 "The accessible Apply button loads the verified recommendation into the editable form");
             var changes = model.Read(target.Sequence.Length);
             Check(changes.Parameters.MinTm == 58 && changes.Parameters.MaxTm == 62,
@@ -73,7 +73,7 @@ internal static class ParameterRecommendationUiChecks
             var confirmed = confirmDialog.ShowDialog();
             if (confirmFailure is not null) throw confirmFailure;
             Check(confirmed == true && confirmDialog.Request is { ApplyToWholeProject: true, Recommendation: not null } &&
-                confirmDialog.Request.Parameters.MinProduct == 80,
+                confirmDialog.Request.Parameters.MinProduct == 70,
                 "Confirming through the real search button carries applied recommendation evidence and project sharing");
 
             var pending = new TaskCompletionSource<ParameterRecommendation>();

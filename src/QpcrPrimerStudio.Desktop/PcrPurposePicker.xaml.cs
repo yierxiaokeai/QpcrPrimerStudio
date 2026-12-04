@@ -1,6 +1,7 @@
 using System.ComponentModel;
 using System.Windows.Controls;
 using CommunityToolkit.Mvvm.ComponentModel;
+using CommunityToolkit.Mvvm.Input;
 using QpcrPrimerStudio.Core;
 
 namespace QpcrPrimerStudio.Desktop;
@@ -16,8 +17,11 @@ public sealed partial class PcrPurposeInput : ObservableObject
     private int purposeIndex;
     [ObservableProperty] private string startText = "";
     [ObservableProperty] private string endText = "";
-    [ObservableProperty] private string minText = "150";
-    [ObservableProperty] private string maxText = "800";
+    [ObservableProperty, NotifyPropertyChangedFor(nameof(ShowDefaultsAction))] private string minText = PurposeDefaults.MarkerMinProduct.ToString();
+    [ObservableProperty, NotifyPropertyChangedFor(nameof(ShowDefaultsAction))] private string maxText = PurposeDefaults.MarkerMaxProduct.ToString();
+    [ObservableProperty, NotifyPropertyChangedFor(nameof(ShowDefaultsAction))] private bool followPurposeDefaults = true;
+    public bool ShowDefaultsAction => !FollowPurposeDefaults || IsIdentification &&
+        (MinText != PurposeDefaults.MarkerMinProduct.ToString() || MaxText != PurposeDefaults.MarkerMaxProduct.ToString());
     public bool UsesCoordinates => PurposeIndex > 0;
     public bool IsIdentification => PurposeIndex == 1;
     public string RegionLabel => IsIdentification ? "标记区间" : "克隆片段";
@@ -26,7 +30,26 @@ public sealed partial class PcrPurposeInput : ObservableObject
     public string Problem { get; private set; } = "";
     public PcrDesignGoal? LastValidGoal { get; private set; }
     public event Action? Edited;
+    internal event Action? ApplyDefaultFields;
     private bool replacing;
+
+    partial void OnPurposeIndexChanged(int value)
+    {
+        if (!replacing && FollowPurposeDefaults) ApplyDefaultFields?.Invoke();
+        OnPropertyChanged(nameof(ShowDefaultsAction));
+    }
+
+    [RelayCommand]
+    private void UsePurposeDefaults()
+    {
+        if (IsIdentification)
+        {
+            MinText = PurposeDefaults.MarkerMinProduct.ToString();
+            MaxText = PurposeDefaults.MarkerMaxProduct.ToString();
+        }
+        FollowPurposeDefaults = true;
+        ApplyDefaultFields?.Invoke();
+    }
 
     protected override void OnPropertyChanged(PropertyChangedEventArgs e)
     {
@@ -68,7 +91,8 @@ public sealed partial class PcrPurposeInput : ObservableObject
             LastValidGoal = goal;
             PurposeIndex = (draft?.Purpose ?? goal?.Purpose) switch { PcrPurpose.Identification => 1, PcrPurpose.Cloning => 2, _ => 0 };
             StartText = draft?.StartText ?? goal?.Start?.ToString() ?? ""; EndText = draft?.EndText ?? goal?.End?.ToString() ?? "";
-            MinText = draft?.MinText ?? (goal?.MarkerMinProduct ?? 150).ToString(); MaxText = draft?.MaxText ?? (goal?.MarkerMaxProduct ?? 800).ToString();
+            MinText = draft?.MinText ?? (goal?.MarkerMinProduct ?? PurposeDefaults.MarkerMinProduct).ToString();
+            MaxText = draft?.MaxText ?? (goal?.MarkerMaxProduct ?? PurposeDefaults.MarkerMaxProduct).ToString();
         }
         finally { replacing = false; }
         ValidateEdit();
@@ -76,7 +100,7 @@ public sealed partial class PcrPurposeInput : ObservableObject
 
     public PcrPurposeInput Copy()
     {
-        var copy = new PcrPurposeInput { PurposeIndex = PurposeIndex, StartText = StartText, EndText = EndText, MinText = MinText, MaxText = MaxText };
+        var copy = new PcrPurposeInput { PurposeIndex = PurposeIndex, StartText = StartText, EndText = EndText, MinText = MinText, MaxText = MaxText, FollowPurposeDefaults = FollowPurposeDefaults };
         copy.LastValidGoal = LastValidGoal;
         return copy;
     }
@@ -85,5 +109,31 @@ public sealed partial class PcrPurposeInput : ObservableObject
 public partial class MainViewModel
 {
     public PcrPurposeInput PurposeInput { get; } = new();
-    public PcrDesignGoal? PcrGoal { get => PurposeInput.ReadGoal(); set => PurposeInput.Load(value); }
+    public PcrDesignGoal? PcrGoal
+    {
+        get => PurposeInput.ReadGoal();
+        set { PurposeInput.Load(value); if (PurposeInput.FollowPurposeDefaults) ApplyDefaultFields(); }
+    }
+
+    private bool applyingDefaultFields;
+    private void ApplyDefaultFields()
+    {
+        var p = PurposeDefaults.For(PurposeInput.UsesCoordinates ? (PurposeInput.IsIdentification ? PcrPurpose.Identification : PcrPurpose.Cloning) : null);
+        applyingDefaultFields = true;
+        try
+        {
+            MinLength = p.MinLength.ToString(); OptLength = p.OptLength.ToString(); MaxLength = p.MaxLength.ToString();
+            MinTm = p.MinTm.ToString(System.Globalization.CultureInfo.InvariantCulture);
+            OptTm = p.OptTm.ToString(System.Globalization.CultureInfo.InvariantCulture);
+            MaxTm = p.MaxTm.ToString(System.Globalization.CultureInfo.InvariantCulture);
+            MaxTmDifference = p.MaxTmDifference.ToString(System.Globalization.CultureInfo.InvariantCulture);
+            MinGc = PurposeDefaults.MinGc.ToString(); MaxGc = PurposeDefaults.MaxGc.ToString();
+            if (!PurposeInput.UsesCoordinates)
+            {
+                MinProduct = PurposeDefaults.ExpressionMinProduct.ToString(); MaxProduct = PurposeDefaults.ExpressionMaxProduct.ToString();
+            }
+        }
+        finally { applyingDefaultFields = false; }
+        if (!loading) dirty = true;
+    }
 }

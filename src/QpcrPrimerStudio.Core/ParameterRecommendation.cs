@@ -27,10 +27,9 @@ public sealed class ParameterRecommendationEngine(string executable)
             throw new ArgumentException("当前模板不足 60 nt，无法推荐本工具的 qPCR 产物范围。请提供更完整的转录本或 cDNA 序列。");
         var fixedForward = kind == RecommendationSearchKind.CompatibleWithSense ? SequenceFiles.NormalizePrimer(forward) : null;
         var fixedReverse = kind == RecommendationSearchKind.CompatibleWithAntisense ? SequenceFiles.NormalizePrimer(reverse) : null;
-        var standard = current with { MinLength = 18, OptLength = 20, MaxLength = 24,
-            MinTm = 58, OptTm = 60, MaxTm = 62, MaxTmDifference = 2, MinGc = 40, MaxGc = 60,
-            MinProduct = pairSearch ? (target.Sequence.Length < 80 ? 60 : 80) : current.MinProduct,
-            MaxProduct = pairSearch ? Math.Min(200, target.Sequence.Length) : current.MaxProduct, Count = 10 };
+        var standard = PurposeDefaults.Expression.ApplyTo(current) with {
+            MinProduct = pairSearch ? (target.Sequence.Length < 80 ? 60 : PurposeDefaults.ExpressionMinProduct) : current.MinProduct,
+            MaxProduct = pairSearch ? Math.Min(PurposeDefaults.ExpressionMaxProduct, target.Sequence.Length) : current.MaxProduct, Count = 10 };
         var profiles = new[] { ("常规 qPCR", standard),
             ("扩大引物长度", standard with { OptLength = 22, MaxLength = 30 }),
             ("扩大 GC 搜索范围", standard with { OptLength = 22, MaxLength = 30, MinGc = 30, MaxGc = 70 }) };

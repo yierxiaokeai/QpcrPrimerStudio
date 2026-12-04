@@ -73,6 +73,7 @@ public partial class MainViewModel
         RequirePrimerDraftPreserved(candidate.Forward.Sequence, candidate.Reverse.Sequence);
         TargetName = target.Id; TemplateText = target.Sequence;
         JunctionText = string.Join(",", target.Junctions); ExpectedText = string.Join(",", target.ExpectedSubjects);
+        PurposeInput.FollowPurposeDefaults = false;
         LoadParameters(candidate.Provenance?.Parameters ?? run.UsedParameters ?? ReadParameters());
         LoadRegions(candidate.Provenance?.Regions ?? run.RegionSettings);
         ManualForward = candidate.Forward.Sequence; ManualReverse = candidate.Reverse.Sequence;

@@ -156,6 +156,23 @@ internal static class TargetNavigationUiChecks
             }, DispatcherPriority.ApplicationIdle);
             var accepted = preview.ShowDialog();
             Check(accepted != true && !preview.IsVisible && !enabled, "An empty intelligent-export preview cannot export and its real close button works");
+
+            vm.Restore(Copy(project)); Click(vm.Targets[0]);
+            vm.LoadManualCommand.Execute(null);
+            var parentId = vm.SelectedCandidate!.Id;
+            vm.ApplyTemplateCommand.Execute(null);
+            vm.ApplySearchParameters(new SearchRequest(PrimerSearchKind.Pairs, vm.ReadParameters(), "", "") { ApplyToWholeProject = true });
+            vm.ApplySearchParameters(new SearchRequest(PrimerSearchKind.Pairs, vm.ReadParameters(), "", ""));
+            Check(ReferenceEquals(list.SelectedItem, vm.SelectedTarget) && vm.SelectedTarget?.Id == first.Id &&
+                vm.Snapshot().EditorDraft?.ParentCandidateId == parentId && vm.Snapshot().UnassignedDraft is null,
+                "Replacing a selected row for saved sequence or search settings keeps the editor owner without creating a new-gene draft");
+            vm.AddTargetCommand.Execute(null);
+            Check(vm.SelectedTarget is null && vm.TemplateText.Length == 0 && vm.ManualForward.Length == 0 && vm.Targets.All(t => t.Id != vm.TargetName),
+                "Adding a gene after repeated bound-row replacements starts a fresh target");
+            vm.TargetName = "pending-test"; vm.TemplateText = "unfinished draft"; Click(vm.Targets[0]);
+            vm.ApplyTemplateCommand.Execute(null); vm.AddTargetCommand.Execute(null);
+            Check(vm.TargetName == "pending-test" && vm.TemplateText == "unfinished draft",
+                "A real new-gene draft survives an intervening save on a selected target");
         }
         finally
         {

@@ -84,6 +84,7 @@ public partial class MainViewModel
         RequirePrimerDraftPreserved(search.Reverse ? "" : primer.Sequence, search.Reverse ? primer.Sequence : "");
         TargetName = target.Id; TemplateText = target.Sequence;
         JunctionText = string.Join(",", target.Junctions); ExpectedText = string.Join(",", target.ExpectedSubjects);
+        PurposeInput.FollowPurposeDefaults = false;
         LoadParameters(search.Parameters); LoadRegions(search.Regions);
         if (search.Reverse) { ManualReverse = primer.Sequence; ManualForward = ""; }
         else { ManualForward = primer.Sequence; ManualReverse = ""; }

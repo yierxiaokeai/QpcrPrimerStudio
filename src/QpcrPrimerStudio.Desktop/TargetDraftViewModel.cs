@@ -18,7 +18,8 @@ public partial class MainViewModel
     {
         if (!loading && oldValue is not null && oldValue.Id != newValue?.Id)
             targetDrafts[oldValue.Id] = CurrentEditorDraft();
-        else if (!loading && oldValue is null && newValue is not null && HasUnassignedInput())
+        // Replacing the selected row briefly clears a two-way bound ListBox. Its editor still belongs to that target.
+        else if (!loading && oldValue is null && navigationTargetId is null && newValue is not null && HasUnassignedInput())
             unassignedDraft = CurrentEditorDraft();
     }
     private Dictionary<string, TemplateEditorDraft> SnapshotTargetDrafts()
@@ -33,9 +34,9 @@ public partial class MainViewModel
         TargetName = draft.TargetName; TemplateText = draft.TemplateText;
         JunctionText = draft.JunctionText; ExpectedText = draft.ExpectedText; CoverageText = draft.CoverageText;
     }
-    private bool HasUnassignedInput() => TargetName != "target_" + (Targets.Count + 1) ||
-        !string.IsNullOrEmpty(TemplateText) || !string.IsNullOrEmpty(JunctionText) ||
-        !string.IsNullOrEmpty(ExpectedText) || !string.IsNullOrEmpty(CoverageText) || !string.IsNullOrEmpty(ManualForward) || !string.IsNullOrEmpty(ManualReverse);
+    private bool HasUnassignedInput() => !string.IsNullOrEmpty(TemplateText) || !string.IsNullOrEmpty(JunctionText) ||
+        !string.IsNullOrEmpty(ExpectedText) || !string.IsNullOrEmpty(CoverageText) || !string.IsNullOrEmpty(ManualForward) || !string.IsNullOrEmpty(ManualReverse) ||
+        TargetName != NextAvailableTargetId();
     private TemplateEditorDraft? SnapshotUnassignedDraft() => SelectedTarget is null && HasUnassignedInput() ? CurrentEditorDraft() : unassignedDraft;
     private void RestorePrimerDraft(string? targetId)
     {

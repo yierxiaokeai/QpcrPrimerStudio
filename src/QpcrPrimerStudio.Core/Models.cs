@@ -31,17 +31,17 @@ public sealed record SequenceTarget
 
 public sealed record DesignParameters
 {
-    public int MinLength { get; init; } = 18;
-    public int OptLength { get; init; } = 20;
-    public int MaxLength { get; init; } = 24;
-    public double MinTm { get; init; } = 58;
-    public double OptTm { get; init; } = 60;
-    public double MaxTm { get; init; } = 62;
-    public double MinGc { get; init; } = 40;
-    public double MaxGc { get; init; } = 60;
-    public double MaxTmDifference { get; init; } = 2;
-    public int MinProduct { get; init; } = 80;
-    public int MaxProduct { get; init; } = 200;
+    public int MinLength { get; init; } = PurposeDefaults.Expression.MinLength;
+    public int OptLength { get; init; } = PurposeDefaults.Expression.OptLength;
+    public int MaxLength { get; init; } = PurposeDefaults.Expression.MaxLength;
+    public double MinTm { get; init; } = PurposeDefaults.Expression.MinTm;
+    public double OptTm { get; init; } = PurposeDefaults.Expression.OptTm;
+    public double MaxTm { get; init; } = PurposeDefaults.Expression.MaxTm;
+    public double MinGc { get; init; } = PurposeDefaults.MinGc;
+    public double MaxGc { get; init; } = PurposeDefaults.MaxGc;
+    public double MaxTmDifference { get; init; } = PurposeDefaults.Expression.MaxTmDifference;
+    public int MinProduct { get; init; } = PurposeDefaults.ExpressionMinProduct;
+    public int MaxProduct { get; init; } = PurposeDefaults.ExpressionMaxProduct;
     public int Count { get; init; } = 10;
     public double MonovalentMm { get; init; } = 50;
     public double MagnesiumMm { get; init; } = 1.5;
@@ -136,6 +136,8 @@ public sealed class PrimerCandidate
         string.Join("；", Specificity.Select(s => $"{s.Kind}：{s.Status}"));
 }
 
+public sealed record RunCheckInputs(string ReferenceId, SpecificitySettings? Specificity, Dictionary<string, string> DatabaseSources);
+
 public sealed class TargetRun : System.Text.Json.Serialization.IJsonOnDeserialized
 {
     public SequenceTarget Target { get; set; } = new();
@@ -146,6 +148,10 @@ public sealed class TargetRun : System.Text.Json.Serialization.IJsonOnDeserializ
     public string EngineSha256 { get; set; } = "";
     public List<PrimerCandidate> Candidates { get; set; } = [];
     public DesignParameters? UsedParameters { get; set; }
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public RunCheckInputs? OriginalChecks { get; set; }
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public string? RetryAdjustment { get; set; }
     public TargetRegionSettings RegionSettings { get; set; } = new();
     public List<string> RegionEvidence { get; set; } = [];
     public Dictionary<string, int> RejectionCounts { get; set; } = [];
@@ -190,6 +196,8 @@ public sealed class ProjectDocument
     [System.Text.Json.Serialization.JsonIgnore] public string? LoadedFileSha256 { get; set; }
     public List<ParameterRecommendation> ParameterRecommendations { get; set; } = [];
     public bool UseSharedSearchParameters { get; set; }
+    // Files predating purpose profiles keep the parameters saved with the project.
+    public bool FollowPurposeDefaults { get; set; }
     public List<SmartExportReport> SmartExportReports { get; set; } = [];
 }
 

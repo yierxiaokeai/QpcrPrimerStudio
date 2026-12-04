@@ -115,7 +115,7 @@ internal static class PrimerWorkflowChecks
         if (File.Exists(userFasta))
         {
             var targets = SequenceFiles.Read(userFasta);
-            var comparison = p with { OptLength = 21, MinGc = 30, MaxGc = 70, Count = 100 };
+            var comparison = p with { OptLength = 21, MinGc = 30, MaxGc = 70, MinProduct = 80, MaxProduct = 200, Count = 100 };
             var regions = new TargetRegionSettings { Mode = TargetRegionMode.EntireTranscript, AvoidFivePrime = 0, AvoidThreePrime = 0 };
             var runs = new List<TargetRun>();
             foreach (var userTarget in targets)

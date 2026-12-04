@@ -16,6 +16,11 @@ internal static class ReauditInteractionChecks
         var a = Copy(seed.Targets[0]); var b = a with { Id = "reaudit-draft-B", Sequence = a.Sequence + "ACGT" };
         var run = Copy(seed.Runs[0]); run.Target = a; run.HairpinScreening = null;
         var project = new ProjectDocument { Targets = [a, b], Runs = [run], Parameters = seed.Parameters, AutoSpecificity = false };
+        var sparse = Vm("available-id");
+        sparse.Restore(new ProjectDocument { Targets = [a with { Id = "target_2" }] });
+        sparse.AddTargetCommand.Execute(null);
+        Check(sparse.TargetName == "target_3" && sparse.TemplateText.Length == 0 && !sparse.HasTargetIdConflict,
+            "A fresh draft skips an occupied default ID in a sparsely numbered project");
         var vm = Vm("drafts"); vm.Restore(Copy(project));
         vm.AddTargetCommand.Execute(null);
         vm.TargetName = "name-only-draft"; vm.SelectedTarget = vm.Targets[0]; vm.AddTargetCommand.Execute(null);

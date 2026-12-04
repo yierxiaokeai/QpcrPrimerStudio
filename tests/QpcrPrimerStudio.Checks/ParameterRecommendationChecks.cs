@@ -17,7 +17,7 @@ internal static class ParameterRecommendationChecks
         var parameters = new DesignParameters { MinProduct = 250, MaxProduct = 400, Count = 3 };
         var untouched = JsonSerializer.Serialize(parameters);
         var recommendation = await service.RecommendAsync(target, parameters, RecommendationSearchKind.Pairs, "", "", default);
-        Check(recommendation.Parameters is { MinProduct: 80, MaxProduct: 200, Count: 10 } && recommendation.Trials[0].Retained > 0,
+        Check(recommendation.Parameters is { MinProduct: 70, MaxProduct: 150, Count: 10 } && recommendation.Trials[0].Retained > 0,
             "Smart recommendation runs real Primer3 and chooses standard qPCR conditions when retained pairs exist");
         Check(recommendation.Trials.Count == 1 && recommendation.EngineSha256 == Hashing.File(executable) &&
             recommendation.TemplateSha256 == target.Sha256 && recommendation.Trials[0].RawOutput.Contains("PRIMER_PAIR_NUM_RETURNED"),

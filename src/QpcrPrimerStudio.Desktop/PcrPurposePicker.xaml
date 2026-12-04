@@ -24,6 +24,9 @@
     <TextBlock Text="至" VerticalAlignment="Center" Margin="4,0"/>
     <TextBox x:Name="MaxBox" Style="{StaticResource NumberField}" AutomationProperties.Name="最大产物长度" ToolTip="最大产物长度（bp）" Text="{Binding MaxText, UpdateSourceTrigger=PropertyChanged}"/>
    </StackPanel>
+   <Button x:Name="UsePurposeDefaultsButton" Content="使用用途默认值" Margin="6,0,0,0" Command="{Binding UsePurposeDefaultsCommand}"
+           ToolTip="采用当前用途的默认引物范围和产物规则；保留已设置的靶标独立参数。"
+           Visibility="{Binding ShowDefaultsAction, Converter={StaticResource BoolVisibility}}"/>
   </WrapPanel>
   <TextBlock Text="{Binding Hint}" Style="{StaticResource Caption}" Margin="0,2,0,4" Visibility="{Binding UsesCoordinates, Converter={StaticResource BoolVisibility}}" TextWrapping="Wrap"/>
   <TextBlock x:Name="Problem" Text="{Binding Problem}" Foreground="{DynamicResource AccentBrush}" TextWrapping="Wrap" AutomationProperties.LiveSetting="Polite">

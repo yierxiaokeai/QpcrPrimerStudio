@@ -22,7 +22,7 @@ internal static class Program
             root = Path.GetFullPath(args.Length > 0 ? args[0] : Path.Combine(AppContext.BaseDirectory, "../../../../.."));
             work = Path.Combine(root, "artifacts", "checks", DateTime.UtcNow.ToString("yyyyMMdd-HHmmss"));
             Directory.CreateDirectory(work);
-            if (args is [_, "--export-ui" or "--close-ui" or "--wizard-ui" or "--sequence-tools-ui" or "--primer-draft-ui", var projectPath])
+            if (args is [_, "--export-ui" or "--close-ui" or "--wizard-ui" or "--sequence-tools-ui" or "--primer-draft-ui" or "--search-entry-ui", var projectPath])
                 RenderWindow(ProjectStore.LoadAsync(projectPath).GetAwaiter().GetResult(), args[1]);
             else RunAsync().GetAwaiter().GetResult();
             Console.WriteLine($"PASS: {passed} checks. Evidence: {work}");
@@ -42,7 +42,8 @@ internal static class Program
         var candidate = run.Candidates.First();
         Assert(sequence.Substring(candidate.Forward.Start - 1, candidate.Forward.Sequence.Length) == candidate.Forward.Sequence, "Forward coordinates");
         Assert(SequenceFiles.ReverseComplement(sequence.Substring(candidate.Reverse.Start - 1, candidate.Reverse.Sequence.Length)) == candidate.Reverse.Sequence, "Reverse coordinates and orientation");
-        Assert(candidate.Amplicon.Length == candidate.ProductLength && candidate.ProductLength is >= 80 and <= 200, "Amplicon length");
+        Assert(candidate.Amplicon.Length == candidate.ProductLength && candidate.ProductLength is >= 70 and <= 150, "Amplicon length");
+        passed += await PurposeDefaultsChecks.RunAsync(root, work, target, executable);
         var direct = await ProcessRunner.RunAsync(executable, ["--strict_tags", "--default_version=2"], run.RawInput, CancellationToken.None);
         Assert(direct.Output == run.RawOutput, "Official engine output reproducibility");
         var evaluated = await new Primer3Engine(executable).DesignAsync(target, parameters, CancellationToken.None, candidate.Forward.Sequence, candidate.Reverse.Sequence);
@@ -220,6 +221,7 @@ internal static class Program
                     passed += DispatcherErrorChecks.Run(window.Dispatcher, work);
                     app.Shutdown(); return;
                 }
+                if (focus == "--search-entry-ui") { passed += SearchEntryUiChecks.Run(window, root, work, project, CaptureLayout); app.Shutdown(); return; }
                 if (focus == "--primer-draft-ui") { passed += PrimerDraftUiChecks.Run(window, root, work, project, CaptureLayout); app.Shutdown(); return; }
                 if (focus == "--close-ui")
                 {
@@ -301,6 +303,7 @@ internal static class Program
                 passed += DesignWizardChecks.Run(window, root, work, project, CaptureLayout);
                 passed += SequenceToolsChecks.Run(window, CaptureLayout);
                 passed += DispatcherErrorChecks.Run(window.Dispatcher, work);
+                passed += SearchEntryUiChecks.Run(window, root, work, project, CaptureLayout);
                 passed += PrimerDraftUiChecks.Run(window, root, work, project, CaptureLayout);
                 app.Shutdown();
             }

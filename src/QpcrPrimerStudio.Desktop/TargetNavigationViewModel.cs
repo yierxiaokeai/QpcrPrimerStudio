@@ -8,6 +8,13 @@ public partial class MainViewModel
     private bool synchronizingTargetAndRun;
     private string? navigationTargetId;
     [ObservableProperty] private string resultContext = "请选择基因并设计引物。";
+    [ObservableProperty] private string searchAttemptNotice = "";
+
+    private void ShowSearchStartFailure(Exception error)
+    {
+        var previous = SelectedRun is not null || SelectedSingleSearch is not null ? " 下方保留的是此前的搜索结果。" : "";
+        SearchAttemptNotice = $"本次搜索未开始：{error.Message}{previous}";
+    }
 
     private void NavigateToTargetResults(SequenceTarget? target)
     {
@@ -64,7 +71,7 @@ public partial class MainViewModel
         else if (SelectedRun is { } run)
         {
             var historical = SelectedTarget?.Sha256 != run.Target.Sha256 ? " · 历史模板结果" : "";
-            ResultContext = $"{run.Target.Id} · {run.State} · {run.Candidates.Count} 对{historical}";
+            ResultContext = SearchResultSummary.Describe(run) + historical;
         }
         else if (SelectedTarget is { } target)
             ResultContext = Runs.Any(r => r.Target.Id == target.Id)

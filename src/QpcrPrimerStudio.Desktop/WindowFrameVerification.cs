@@ -53,16 +53,12 @@ public static class WindowFrameVerification
         if (dragHit != 2 || closeHit != 1 || minimizeHit != 1)
             throw new InvalidOperationException($"Caption hit tests failed: drag={dragHit}, close={closeHit}, minimize={minimizeHit}.");
         Invoke(minimize);
-        window.Dispatcher.Invoke(() => { }, System.Windows.Threading.DispatcherPriority.ApplicationIdle);
-        if (window.WindowState != WindowState.Minimized) throw new InvalidOperationException("Minimize button did not minimize the window.");
+        WaitForState(window, WindowState.Minimized);
         SystemCommands.RestoreWindow(window);
-        window.Dispatcher.Invoke(() => { }, System.Windows.Threading.DispatcherPriority.ApplicationIdle);
-        if (window.WindowState != WindowState.Normal) throw new InvalidOperationException("Window restoration failed.");
+        WaitForState(window, WindowState.Normal);
         var normalSize = new Size(window.ActualWidth, window.ActualHeight);
         Invoke(maximize);
-        window.Dispatcher.Invoke(() => { }, System.Windows.Threading.DispatcherPriority.ApplicationIdle);
-        if (window.WindowState != WindowState.Maximized || !Equals(maximize.ToolTip, "还原"))
-            throw new InvalidOperationException("Maximize button or restore label failed.");
+        WaitForState(window, WindowState.Maximized, maximize, "还原");
         var monitor = new NativeWindowPresentation.MonitorInfo { Size = Marshal.SizeOf<NativeWindowPresentation.MonitorInfo>() };
         var hwnd = new WindowInteropHelper(window).Handle;
         if (!NativeWindowPresentation.GetMonitorInfo(NativeWindowPresentation.MonitorFromWindow(hwnd, 2), ref monitor) || !GetWindowRect(hwnd, out var bounds))
@@ -81,9 +77,7 @@ public static class WindowFrameVerification
         if (HitTest(window, close, new Point(close.ActualWidth / 2, close.ActualHeight / 2)) != 1)
             throw new InvalidOperationException("Close button is inaccessible when maximized.");
         Invoke(maximize);
-        window.Dispatcher.Invoke(() => { }, System.Windows.Threading.DispatcherPriority.ApplicationIdle);
-        if (window.WindowState != WindowState.Normal || !Equals(maximize.ToolTip, "最大化"))
-            throw new InvalidOperationException("Maximize button did not restore the window.");
+        WaitForState(window, WindowState.Normal, maximize, "最大化");
         window.UpdateLayout();
         if (Math.Abs(window.ActualWidth - normalSize.Width) > 1 || Math.Abs(window.ActualHeight - normalSize.Height) > 1)
             throw new InvalidOperationException("Restore did not recover the original window size.");
@@ -96,6 +90,26 @@ public static class WindowFrameVerification
         return new { CustomTitleBar = true, DragHitTest = dragHit, CloseHitTest = closeHit,
             MinimizeHitTest = minimizeHit, MinimizeAction = true, MaximizeAction = true, MaximizeRestoreAction = true, RestoreAction = true, CloseAction = true,
             MaximizedWithinWorkArea = true, RestoreRecoversSize = true, AcrylicEnabled = acrylic, NeutralFrameEnabled = neutral, OpaqueHeader = opaqueHeader };
+    }
+
+    private static void WaitForState(Window window, WindowState expected, Button? button = null, string? label = null)
+    {
+        bool Reached() => window.WindowState == expected && (button is null || Equals(button.ToolTip, label));
+        // Native caption commands and WPF tooltip bindings may settle on different dispatcher turns.
+        window.Dispatcher.Invoke(() => { }, DispatcherPriority.ApplicationIdle);
+        if (!Reached())
+        {
+            var frame = new DispatcherFrame();
+            var elapsed = System.Diagnostics.Stopwatch.StartNew();
+            var timer = new DispatcherTimer(DispatcherPriority.Background, window.Dispatcher) { Interval = TimeSpan.FromMilliseconds(20) };
+            timer.Tick += (_, _) => { if (Reached() || elapsed.Elapsed >= TimeSpan.FromSeconds(5)) frame.Continue = false; };
+            timer.Start();
+            try { Dispatcher.PushFrame(frame); }
+            finally { timer.Stop(); }
+            if (!Reached()) throw new InvalidOperationException(
+                $"Window did not reach {expected} / {label} within five seconds: state={window.WindowState}, label={button?.ToolTip}.");
+        }
+        window.UpdateLayout();
     }
 
     private static void CheckCloseAction(Window window, Button button)

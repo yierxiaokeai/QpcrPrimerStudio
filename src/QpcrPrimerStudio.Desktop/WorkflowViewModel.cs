@@ -180,20 +180,49 @@ public partial class MainViewModel
     });
     [RelayCommand(CanExecute = nameof(CanWork))] private async Task RelaxCurrentAsync() => await Busy(async token =>
     {
-        if (SelectedRun is null) throw new InvalidOperationException("请选择需要重试的任务。");
-        var current = Targets.FirstOrDefault(t => t.Id == SelectedRun.Target.Id && t.Sequence == SelectedRun.Target.Sequence);
-        var input = current ?? SelectedRun.Target;
-        if (current is not null) RequireSavedTargetInputs(true, new HashSet<string>([current.Id], StringComparer.Ordinal));
-        var configured = input.ParameterOverride ?? ReadParameters();
-        var p = SelectedRun.UsedParameters ?? configured;
-        var next = p with { MinTm = Math.Min(p.MinTm, Math.Max(50, p.MinTm - 1)), MaxTm = Math.Max(p.MaxTm, Math.Min(75, p.MaxTm + 1)),
-            MinGc = Math.Min(p.MinGc, Math.Max(25, p.MinGc - 5)), MaxGc = Math.Max(p.MaxGc, Math.Min(75, p.MaxGc + 5)),
-            MaxProduct = p.MaxProduct >= 350 ? p.MaxProduct : Math.Min(350, p.MaxProduct + 25),
-            ExcludedRegions = configured.ExcludedRegions };
-        var target = input with { ParameterOverride = null };
-        await DesignTargetsAsync([target], next, token, new Dictionary<string, PcrDesignGoal?> { [target.Id] = SelectedRun.RegionSettings.PcrGoal });
-        Status = $"{(current is null ? "历史模板" : "当前模板")}重试：{Runs[^1].State}，{Runs[^1].AcceptedCount} 对合格候选。原任务仍可查看。";
+        if (SelectedRun is not { } original) { SearchAttemptNotice = Status = "请先选中要重试的设计任务。"; return; }
+        var plan = SearchRetryPlan.For(original);
+        if (plan.Next is null) { SearchAttemptNotice = Status = plan.Notice; return; }
+        try
+        {
+            var target = original.Target with { ParameterOverride = null };
+            if (Targets.Any(t => t.Id == target.Id && t.Sequence == target.Sequence))
+                RequireSavedTargetInputs(true, new HashSet<string>([target.Id], StringComparer.Ordinal));
+            var specificity = AutoCheckSettings();
+            if (RetryChecksProblem(original, specificity) is { } problem) { SearchAttemptNotice = Status = problem; return; }
+            var input = Primer3Engine.ReadRecord(original.RawInput);
+            if (input.GetValueOrDefault("SEQUENCE_TEMPLATE") != target.Sequence ||
+                input.GetValueOrDefault("PRIMER_TASK") != "generic" ||
+                input.GetValueOrDefault("PRIMER_PICK_LEFT_PRIMER") != "1" || input.GetValueOrDefault("PRIMER_PICK_RIGHT_PRIMER") != "1")
+            { SearchAttemptNotice = Status = "原记录缺少可重放的成对搜索输入，请用 Search 重新搜索。"; return; }
+            SearchAttemptNotice = $"正在重试 {target.Id}。{plan.Notice}";
+            var run = await new Primer3Engine(paths.Primer3).DesignAsync(target, plan.Next, token,
+                input.GetValueOrDefault("SEQUENCE_PRIMER"), input.GetValueOrDefault("SEQUENCE_PRIMER_REVCOMP"), original.RegionSettings, reference);
+            run.RetryAdjustment = plan.Notice;
+            run.Message += "\n按原因重试：" + plan.Notice;
+            await RecordEditedRunAsync(run, specificity, token);
+            Status = $"{target.Id} 重试结束：{run.State}，合格 {run.AcceptedCount} 对。";
+        }
+        catch (OperationCanceledException) { SearchAttemptNotice = "已取消本次重试。"; throw; }
+        catch (Exception ex) { SearchAttemptNotice = "未能完成重试：" + ex.Message; throw; }
     });
+
+    private string? RetryChecksProblem(TargetRun run, SpecificitySettings? current)
+    {
+        if (run.OriginalChecks is { } original)
+        {
+            if (original.ReferenceId != (reference?.Identity ?? ""))
+                return "参考项目与原任务不同。请恢复原参考项目，或用 Search 开始新设计。";
+            if (original.Specificity != current || (current is not null &&
+                (original.DatabaseSources.Count != databases.Count || databases.Any(db =>
+                    original.DatabaseSources.GetValueOrDefault(db.Key) != db.Value.SourceSha256))))
+                return "自动特异性检查的条件或数据库已变化。请恢复原设置，或用 Search 开始新设计。";
+        }
+        else if (reference is not null || run.Target.ReferenceGenomeSha256.Length > 0 || run.Target.ExonBlocks.Count > 0 ||
+            run.RegionSettings.Expression != ExpressionMode.TemplateOnly || run.Message.Contains("特异性筛查后") || current is not null)
+            return "旧任务缺少参考项目或特异性条件的完整记录。请确认当前设置后，用 Search 开始新设计。";
+        return null;
+    }
     [RelayCommand(CanExecute = nameof(CanWork))] private void LockCandidate() => TryAction(() =>
     { var c = RequiredCandidate(); c.Locked = true; dirty = true; Status = "已锁定候选；重算检查时将创建新修订。"; });
     private PrimerCandidate EditableCandidate(PrimerCandidate candidate)
@@ -243,6 +272,7 @@ public partial class MainViewModel
         var dialog = new OpenFileDialog { Filter = "参数预设|*.qpcrpreset" };
         if (dialog.ShowDialog() != true) return;
         var preset = await ProjectStore.LoadAsync(dialog.FileName, token);
+        PurposeInput.FollowPurposeDefaults = false;
         LoadParameters(preset.Parameters); LoadRegions(preset.RegionSettings); AutoSpecificity = preset.AutoSpecificity; dirty = true;
         Status = "预设已载入：" + preset.Name;
     });
@@ -256,6 +286,8 @@ public partial class MainViewModel
     private SpecificitySettings? AutoCheckSettings() => AutoSpecificity && databases.Count > 0 ? ReadSpecificitySettings() : null;
     private async Task CheckRunSpecificityAsync(TargetRun run, CancellationToken token, SpecificitySettings? settings)
     {
+        run.OriginalChecks = new(reference?.Identity ?? "", settings, settings is null ? [] :
+            databases.ToDictionary(kv => kv.Key, kv => kv.Value.SourceSha256));
         if (settings is null) return;
         var plan = TargetRegionEngine.Plan(run.Target, run.RegionSettings, reference);
         foreach (var candidate in run.Candidates.Where(c => c.Assessment.Accepted))
